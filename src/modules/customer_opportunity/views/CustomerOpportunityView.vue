@@ -257,7 +257,10 @@ const customerStakeholders = ref([])
 const customerSystems = ref([])
 const customerOpportunities = ref([])
 const customerProjects = ref([])
+const customerProjectsSource = ref('')
+const customerProjectsReadDirectly = computed(() => customerProjectsSource.value === 'project_management')
 const customerProjectsLoading = ref(false)
+const customerProjectsNotConfigured = ref(false)
 const customerProjectLoadSequence = ref(0)
 const customerProjectsPage = reactive({ number: 1, size: 20, total: 0 })
 const customerAuditLogs = ref([])
@@ -486,6 +489,13 @@ const opportunityAttachmentCapabilities = ref(null)
 const opportunityAttachmentLoading = ref(false)
 const opportunityAttachmentError = ref('')
 const opportunityAttachmentFile = ref(null)
+// 商机详情资料栏的纯展示交互状态：不新增请求，也不改变业务动作。
+const opportunityMoreMenuOpen = ref(false)
+const opportunityMoreRef = ref(null)
+const opportunityTeamExpanded = ref(false)
+const opportunityTermsDrawerOpen = ref(false)
+const opportunityTermsEntryRef = ref(null)
+const opportunityTermsCloseRef = ref(null)
 const presaleCreatePage = ref(false)
 const presaleReopenRequest = ref(null)
 const presaleCreateDialog = ref(false)
@@ -670,6 +680,8 @@ const canManageOpportunityCatalog = computed(() => (crmSession.value?.permission
 const canReadOpportunityAttachments = computed(() => (crmSession.value?.permissions || []).includes('opportunity.attachment.read'))
 const canUploadOpportunityAttachments = computed(() => (crmSession.value?.permissions || []).includes('opportunity.attachment.upload'))
 const canDownloadOpportunityAttachments = computed(() => (crmSession.value?.permissions || []).includes('opportunity.attachment.download'))
+const opportunityOwnerMissing = computed(() => ownerLabel(selectedOpportunity.value?.owner_user_id) === '负责人账号已失效')
+const visibleOpportunityTeam = computed(() => opportunityTeamExpanded.value ? opportunityTeam.value : opportunityTeam.value.slice(0, 3))
 const authoritativePresaleActions = computed(() => presaleAvailableActions.value?.actions || [])
 
 // 能力状态缺失或读取失败时默认关闭集成入口，避免把“未知”误判为“可用”后发起跨系统写操作。
@@ -1500,6 +1512,11 @@ function restorePresaleStateFromURL() {
   presalePage.size = value.pageSize
   presaleColumnLimit.value = value.columnLimit
 }
+/**
+ * 用途：打开客户详情并重置按客户保存的页签状态。
+ * 参数：id 为要读取的客户标识。
+ * 返回值：详情读取和路由更新结束后的 Promise，失败时显示页面提示。
+ */
 async function openCustomer(id) {
   // 客户切换时先让旧详情及所有页签请求失效，再清空按客户缓存的数据；后续页签只会
   // 接受同时匹配“请求序号、客户 ID、当前页签”的响应。
@@ -1518,6 +1535,8 @@ async function openCustomer(id) {
 	  customerProjectLoadSequence.value += 1
 	  customerTabLoading.value = false
 	  customerProjectsLoading.value = false
+	  customerProjectsSource.value = ''
+	  customerProjectsNotConfigured.value = false
 	  Object.assign(customerProjectsPage, { number: 1, size: 20, total: 0 })
 	  for (const key of Object.keys(customerTabErrors)) delete customerTabErrors[key]
 	  for (const key of Object.keys(customerTabLoaded)) delete customerTabLoaded[key]
@@ -1567,25 +1586,36 @@ async function useCustomerQuickFilter(value) {
 	customerFilters.quick_filter = customerFilters.quick_filter === value ? '' : value; page.number = 1; await loadCurrent()
 }
 
+/**
+ * 用途：加载当前客户的项目历史，分别处理未启用和读取失败。
+ * 参数：nextPage 为要读取的项目历史页码。
+ * 返回值：成功更新当前客户列表时为 true，其余情况为 false。
+ */
 async function loadCustomerProjectPage(nextPage) {
 	if (!selectedCustomer.value || nextPage < 1 || customerProjectsLoading.value) return false
 	const customerID = selectedCustomer.value.id
 	const sequence = ++customerProjectLoadSequence.value
 	customerProjectsLoading.value = true
+	customerProjectsNotConfigured.value = false
 	delete customerTabErrors.projects
 	try {
 		const result = await listCustomerProjects(customerID, { page: nextPage, page_size: customerProjectsPage.size })
 		if (sequence !== customerProjectLoadSequence.value || selectedCustomer.value?.id !== customerID) return false
 		customerProjects.value = result?.items || []
+		customerProjectsSource.value = result?.source || ''
 		customerProjectsPage.number = Number(result?.page || nextPage)
 		customerProjectsPage.size = Number(result?.page_size || customerProjectsPage.size)
 		customerProjectsPage.total = Number(result?.total || 0)
 		return true
 	} catch (value) {
 		if (sequence !== customerProjectLoadSequence.value || selectedCustomer.value?.id !== customerID) return false
-		customerTabErrors.projects = value?.code === 'CRM_CUSTOMER_PROJECT_HISTORY_NOT_CONFIGURED'
-			? '项目快照依赖尚未接入，客户基本详情不受影响。'
-			: value?.status === 403 ? '无权查看此页签。' : formatCRMError(value, { fallback: '页签数据加载失败。' })
+		if (value?.code === 'CRM_CUSTOMER_PROJECT_HISTORY_NOT_CONFIGURED') {
+			customerProjectsNotConfigured.value = true
+			return false
+		}
+		customerTabErrors.projects = value?.status === 403
+			? '无权查看此页签。'
+			: formatCRMError(value, { fallback: '页签数据加载失败。' })
 		return false
 	} finally {
 		if (sequence === customerProjectLoadSequence.value) customerProjectsLoading.value = false
@@ -1938,6 +1968,9 @@ async function openOpportunity(id) {
   opportunityAttachmentCapabilities.value = null
   opportunityAttachmentError.value = ''
   opportunityAttachmentLoading.value = false
+  opportunityMoreMenuOpen.value = false
+  opportunityTeamExpanded.value = false
+  opportunityTermsDrawerOpen.value = false
   try {
     // 主档、阶段、跟进和当前团队组成首屏一致快照；任期、附件、外部状态和售前依赖
     // 随后独立加载，任一可选依赖失败都不应关闭商机基本详情。
@@ -2455,6 +2488,30 @@ async function openTeamEditor() {
   teamDialog.value = true
   await loadTeamDirectory()
 }
+function toggleOpportunityMoreMenu() {
+  opportunityMoreMenuOpen.value = !opportunityMoreMenuOpen.value
+}
+// 用途：执行底部“更多操作”菜单项，先收起菜单再复用既有业务入口。
+// 参数：action 为 owner/team/void 之一。
+// 返回值：无；业务动作仍由原函数处理。
+function runOpportunityMore(action) {
+  opportunityMoreMenuOpen.value = false
+  if (action === 'owner') openOwnerEditor()
+  else if (action === 'team') void openTeamEditor()
+  else if (action === 'void') changeOpportunityStatus('void')
+}
+// 用途：打开团队任期明细抽屉，并把焦点送到关闭按钮。
+// 参数：无。
+// 返回值：抽屉渲染后的 Promise。
+async function openOpportunityTermsDrawer() {
+  opportunityTermsDrawerOpen.value = true
+  await nextTick()
+  opportunityTermsCloseRef.value?.focus?.()
+}
+function closeOpportunityTermsDrawer() {
+  opportunityTermsDrawerOpen.value = false
+  opportunityTermsEntryRef.value?.focus?.()
+}
 function addTeamMember() {
   const userID = teamCandidate.user_id
   if (!userID || teamForm.members.some((item) => item.user_id === userID)) return
@@ -2907,12 +2964,17 @@ function handleRuleConfigPointer(event) {
   if (showRuleConfigMenu.value && ruleConfigRef.value && !ruleConfigRef.value.contains(event.target)) {
     showRuleConfigMenu.value = false
   }
+  if (opportunityMoreMenuOpen.value && opportunityMoreRef.value && !opportunityMoreRef.value.contains(event.target)) {
+    opportunityMoreMenuOpen.value = false
+  }
 }
 
 function handleRuleConfigKeydown(event) {
   if (event.key === 'Escape') {
     showRuleConfigMenu.value = false
     if (showRuleDrawer.value) closeApprovalRuleDrawer()
+    if (opportunityMoreMenuOpen.value) opportunityMoreMenuOpen.value = false
+    else if (opportunityTermsDrawerOpen.value) closeOpportunityTermsDrawer()
   }
 }
 
@@ -3550,7 +3612,7 @@ onMounted(async () => {
       <CreditApprovalInbox v-if="activeSection === 'credit-approvals'" :permissions="crmSession?.permissions || []" :roles="crmSession?.roles || []" />
       <CreditRuleSettingsPanel v-if="activeSection === 'credit-rules'" @notice="notice = $event" @error="error = $event" />
 
-      <section v-if="activeSection === 'customers'" class="crm-panel table-panel"><ListState v-if="customersListState" :loading="loading" :error="listError" error-title="客户列表加载失败" empty-title="暂无符合条件的客户" @retry="loadCurrent"><template #empty-action><button type="button" class="crm-state-action" @click="resetCustomerFilters">重置筛选</button></template></ListState><table v-else-if="customerFilters.view === 'table'" class="crm-data-table"><thead><tr><th scope="col">客户编号</th><th scope="col">客户名称</th><th scope="col">信用等级</th><th scope="col">类型</th><th scope="col">行业 / 区域</th><th scope="col">负责人</th><th scope="col">状态</th><th scope="col" title="包含客户沟通记录和关联商机跟进记录">最近跟进（含商机）</th><th scope="col">商机金额汇总</th><th scope="col">操作</th></tr></thead><tbody><tr v-for="item in customers" :key="item.id" @click="openCustomer(item.id)"><td>{{ item.customer_no }}</td><td>{{ item.name }}</td><td><span class="crm-credit-level crm-credit-level--inline" :class="`is-${String(item.credit_level || 'B').toLowerCase()}`">{{ creditLevelLabel(item.credit_level) }}</span></td><td>{{ item.customer_type }}</td><td>{{ item.industry }} / {{ item.region }}</td><td>{{ ownerLabel(item) }}</td><td><span class="crm-badge" :class="customerStatusTone(item.status)">{{ customerStatusText(item.status) }}</span></td><td>{{ formatDate(item.last_followup_at) }}</td><td>{{ formatAmount(item.opportunity_amount_sum) }}</td><td class="crm-table-actions"><button type="button" class="crm-table-link" @click.stop="openCustomer(item.id)">查看</button><button type="button" class="crm-table-link" @click.stop="editCustomerFromList(item)">编辑</button></td></tr></tbody></table>      <div v-else class="crm-customer-cards" :data-quick-filter="customerFilters.quick_filter">
+      <section v-if="activeSection === 'customers'" class="crm-panel table-panel"><ListState v-if="customersListState" :loading="loading" :error="listError" error-title="客户列表加载失败" empty-title="暂无符合条件的客户" @retry="loadCurrent"><template #empty-action><button type="button" class="crm-state-action" @click="resetCustomerFilters">重置筛选</button></template></ListState><table v-else-if="customerFilters.view === 'table'" class="crm-data-table"><thead><tr><th scope="col">客户编号</th><th scope="col">客户名称</th><th scope="col">信用等级</th><th scope="col">类型</th><th scope="col">行业 / 区域</th><th scope="col">负责人</th><th scope="col">状态</th><th scope="col" title="包含客户沟通记录和关联商机跟进记录">最近跟进（含商机）</th><th scope="col">商机金额汇总</th><th scope="col">操作</th></tr></thead><tbody><tr v-for="item in customers" :key="item.id" @click="openCustomer(item.id)"><td>{{ item.customer_no }}</td><td><span class="ui-record-name" :title="item.name">{{ item.name }}</span></td><td><span class="crm-credit-level crm-credit-level--inline" :class="`is-${String(item.credit_level || 'B').toLowerCase()}`">{{ creditLevelLabel(item.credit_level) }}</span></td><td>{{ item.customer_type }}</td><td>{{ item.industry }} / {{ item.region }}</td><td>{{ ownerLabel(item) }}</td><td><span class="crm-badge" :class="customerStatusTone(item.status)">{{ customerStatusText(item.status) }}</span></td><td>{{ formatDate(item.last_followup_at) }}</td><td>{{ formatAmount(item.opportunity_amount_sum) }}</td><td class="crm-table-actions"><button type="button" class="crm-table-link" @click.stop="openCustomer(item.id)">查看</button><button type="button" class="crm-table-link" @click.stop="editCustomerFromList(item)">编辑</button></td></tr></tbody></table>      <div v-else class="crm-customer-cards" :data-quick-filter="customerFilters.quick_filter">
         <article
           v-for="item in customers"
           :key="item.id"
@@ -3565,7 +3627,7 @@ onMounted(async () => {
         >
           <header class="crm-customer-card-head">
             <div class="crm-customer-card-identity">
-              <strong class="crm-customer-card-name" :title="item.name">{{ item.name }}</strong>
+              <strong class="crm-customer-card-name ui-record-name" :title="item.name">{{ item.name }}</strong>
               <span class="crm-customer-card-no">{{ item.customer_no }}</span>
             </div>
             <span class="crm-badge" :class="customerStatusTone(item.status)">{{ customerStatusText(item.status) }}</span>
@@ -3601,7 +3663,7 @@ onMounted(async () => {
         </article>
       </div>
       <PaginationBar class="crm-pagination" label="客户列表分页" :page="renderedPage.number" :total="renderedPage.total" :page-size-options="[20, 50, 100]" :page-size="renderedPage.size" :loading="loading" @change="changeCustomerPage" @change-page-size="changeCustomerPageSize" /></section>
-      <section v-if="activeSection === 'opportunities' && !boardMode" class="crm-panel table-panel"><ListState v-if="opportunitiesListState" :loading="loading" :error="listError" error-title="商机列表加载失败" empty-title="暂无符合条件的商机" @retry="loadCurrent"><template #empty-action><button type="button" class="crm-state-action" @click="resetOpportunityFilters">重置筛选</button></template></ListState><table v-else class="crm-data-table"><thead><tr><th scope="col">商机编号</th><th scope="col">名称</th><th scope="col">客户</th><th scope="col">预计金额</th><th scope="col">预计签单</th><th scope="col">阶段</th><th scope="col">状态</th><th scope="col">负责人</th><th scope="col">已签约合同</th><th scope="col">终态待办</th></tr></thead><tbody><tr v-for="item in opportunities" :key="item.id" @click="openOpportunity(item.id)"><td>{{ item.opportunity_no }}</td><td>{{ item.name }}</td><td>{{ item.customer_name || `客户 #${item.customer_id}` }}</td><td>{{ formatAmount(item.expected_amount) }}</td><td>{{ formatDate(item.expected_sign_date) }}</td><td><span class="crm-badge" :class="opportunityStageTone(item.current_stage)">{{ item.current_stage }}</span></td><td><span class="crm-badge" :class="opportunityStatusTone(item.opp_status)">{{ opportunityStatusText(item.opp_status) }}</span></td><td>{{ ownerLabel(item.owner_user_id) }}</td><td>{{ formatSignedContractCount(item.signed_contract_count) }}</td><td><span v-if="item.terminal_pending_type && item.terminal_pending_type !== 'NONE'" class="crm-badge crm-badge--warning">{{ terminalPendingText(item.terminal_pending_type) }}</span><span v-else class="crm-note">—</span></td></tr></tbody></table><PaginationBar class="crm-pagination" label="商机列表分页" :page="renderedPage.number" :total="renderedPage.total" :page-size-options="[20, 50, 100]" :page-size="renderedPage.size" :loading="loading" @change="changeOpportunityPage" @change-page-size="changeOpportunityPageSize" /></section>
+      <section v-if="activeSection === 'opportunities' && !boardMode" class="crm-panel table-panel"><ListState v-if="opportunitiesListState" :loading="loading" :error="listError" error-title="商机列表加载失败" empty-title="暂无符合条件的商机" @retry="loadCurrent"><template #empty-action><button type="button" class="crm-state-action" @click="resetOpportunityFilters">重置筛选</button></template></ListState><table v-else class="crm-data-table"><thead><tr><th scope="col">商机编号</th><th scope="col">名称</th><th scope="col">客户</th><th scope="col">预计金额</th><th scope="col">预计签单</th><th scope="col">阶段</th><th scope="col">状态</th><th scope="col">负责人</th><th scope="col">已签约合同</th><th scope="col">终态待办</th></tr></thead><tbody><tr v-for="item in opportunities" :key="item.id" @click="openOpportunity(item.id)"><td>{{ item.opportunity_no }}</td><td><span class="ui-record-name" :title="item.name">{{ item.name }}</span></td><td><span class="ui-record-name" :title="item.customer_name || `客户 #${item.customer_id}`">{{ item.customer_name || `客户 #${item.customer_id}` }}</span></td><td>{{ formatAmount(item.expected_amount) }}</td><td>{{ formatDate(item.expected_sign_date) }}</td><td><span class="crm-badge" :class="opportunityStageTone(item.current_stage)">{{ item.current_stage }}</span></td><td><span class="crm-badge" :class="opportunityStatusTone(item.opp_status)">{{ opportunityStatusText(item.opp_status) }}</span></td><td>{{ ownerLabel(item.owner_user_id) }}</td><td>{{ formatSignedContractCount(item.signed_contract_count) }}</td><td><span v-if="item.terminal_pending_type && item.terminal_pending_type !== 'NONE'" class="crm-badge crm-badge--warning">{{ terminalPendingText(item.terminal_pending_type) }}</span><span v-else class="crm-note">—</span></td></tr></tbody></table><PaginationBar class="crm-pagination" label="商机列表分页" :page="renderedPage.number" :total="renderedPage.total" :page-size-options="[20, 50, 100]" :page-size="renderedPage.size" :loading="loading" @change="changeOpportunityPage" @change-page-size="changeOpportunityPageSize" /></section>
       <div v-if="activeSection === 'opportunities' && boardMode && !opportunityBoardState" class="crm-board-summary">
         <span>总商机 <strong>{{ boardSummary.count }}</strong></span>
         <span>管道金额 <strong>{{ formatBoardAmount(boardSummary.amount) }}</strong></span>
@@ -3616,7 +3678,7 @@ onMounted(async () => {
             <div class="crm-board-column-body">
               <p v-if="!column.items?.length" class="crm-board-empty">暂无商机</p>
               <button v-for="item in column.items" :key="item.id" type="button" class="crm-board-card" @click="openOpportunity(item.id)">
-                <span class="crm-board-card-head"><strong :title="item.name">{{ item.name }}</strong><span v-if="boardIsStale(item)" class="crm-board-stale">停滞</span></span>
+                <span class="crm-board-card-head"><strong class="ui-record-name" :title="item.name">{{ item.name }}</strong><span v-if="boardIsStale(item)" class="crm-board-stale">停滞</span></span>
                 <span class="crm-board-customer">{{ item.customer_name || ('客户 #' + item.customer_id) }}</span>
                 <span class="crm-board-card-row"><strong class="crm-board-amount" :title="formatAmount(item.expected_amount)">{{ formatBoardAmount(item.expected_amount) }}</strong><span :class="{ 'is-overdue': boardIsOverdue(item) }">{{ boardDateLabel(item) }}</span></span>
                 <span class="crm-board-owner" :class="{ 'is-warning': boardOwnerMissing(item) }"><span class="crm-avatar crm-avatar--sm" aria-hidden="true">{{ personInitial(ownerLabel(item.owner_user_id)) }}</span><span>{{ ownerLabel(item.owner_user_id) }}</span><span v-if="boardIsStale(item)" class="crm-board-age">停滞 {{ boardUpdatedDays(item) }} 天</span><span v-else-if="boardUpdatedDays(item) !== null && boardUpdatedDays(item) >= 7" class="crm-board-age">{{ boardUpdatedLabel(item) }}</span></span>
@@ -3994,19 +4056,23 @@ onMounted(async () => {
 </tbody>
 </table>
 </section>
-<section v-if="customerTab === 'projects' && !customerTabErrors.projects">
-<p class="crm-note">以下为 Portal 已持久化的项目同步快照，不代表项目上游实时状态；请结合源更新时间和本地同步时间判断新鲜度。</p>
-<ListState v-if="customerProjectsLoading || !customerProjects.length" :loading="customerProjectsLoading" empty-title="暂无项目快照" compact />
+<p v-if="customerTab === 'projects' && customerProjectsNotConfigured" class="crm-alert warning" role="status">
+项目历史尚未启用。请联系系统管理员接入项目数据源。
+</p>
+<section v-if="customerTab === 'projects' && !customerProjectsNotConfigured && !customerTabErrors.projects">
+<p v-if="customerProjectsReadDirectly" class="crm-note">项目摘要来自项目管理系统，仅包含已关联此客户的项目。</p>
+<p v-else-if="!customerProjectsLoading" class="crm-note">以下为 Portal 已持久化的项目同步快照，不代表项目上游实时状态；请结合源更新时间和本地同步时间判断新鲜度。</p>
+<ListState v-if="customerProjectsLoading || !customerProjects.length" :loading="customerProjectsLoading" :empty-title="customerProjectsReadDirectly ? '暂无关联项目' : '暂无项目快照'" compact />
 <table v-else>
 <thead>
 <tr>
 <th scope="col">项目</th>
 <th scope="col">合同号</th>
-<th scope="col">阶段 / 状态</th>
+<th scope="col">{{ customerProjectsReadDirectly ? '状态' : '阶段 / 状态' }}</th>
 <th scope="col">进度</th>
-<th scope="col">预计结束</th>
-<th scope="col">延期</th>
-<th scope="col">快照新鲜度</th>
+<th scope="col">{{ customerProjectsReadDirectly ? '项目期限' : '预计结束' }}</th>
+<th v-if="!customerProjectsReadDirectly" scope="col">延期</th>
+<th scope="col">{{ customerProjectsReadDirectly ? '更新时间' : '快照新鲜度' }}</th>
 </tr>
 </thead>
 <tbody>
@@ -4017,15 +4083,21 @@ onMounted(async () => {
 <small>{{ item.project_id }}</small>
 </td>
 <td>{{ item.contract_no || '—' }}</td>
-<td><span class="crm-badge crm-badge--info">{{ item.current_stage || '—' }}</span> <span class="crm-badge crm-badge--gray">{{ projectStatusText(item.status) }}</span></td>
+<td>
+<span v-if="!customerProjectsReadDirectly" class="crm-badge crm-badge--info">{{ item.current_stage || '—' }}</span>
+<span class="crm-badge crm-badge--gray">{{ projectStatusText(item.status) }}</span>
+</td>
 <td>{{ projectProgressText(item.progress_pct) }}</td>
-<td>{{ formatDate(item.expected_end_date) }}</td>
+<td>{{ customerProjectsReadDirectly ? (item.due || '—') : formatDate(item.expected_end_date) }}</td>
+<td v-if="customerProjectsReadDirectly">{{ formatDate(item.source_updated_at) }}</td>
+<template v-else>
 <td>{{ item.delayed ? '已延期' : '否' }}</td>
 <td>
 <span :class="item.stale ? 'crm-project-stale' : ''">{{ !item.sync_last_success_at ? '同步链路尚无完整成功记录' : item.stale ? '同步链路可能已过期' : '同步链路有效期内' }}</span>
 <br>
 <small>源数据变更：{{ formatDate(item.source_updated_at) }}<br>本行写入：{{ formatDate(item.synced_at) }}<br>最近成功同步：{{ item.sync_last_success_at ? formatDate(item.sync_last_success_at) : '从未完整成功同步' }}<template v-if="item.staleness_seconds !== null && item.staleness_seconds !== undefined"><br>距最近成功：{{ item.staleness_seconds }} 秒</template></small>
 </td>
+</template>
 </tr>
 </tbody>
 </table>
@@ -4081,9 +4153,9 @@ onMounted(async () => {
     <p class="crm-opportunity-meta-line">
       <span>{{ selectedOpportunity.opportunity_no }}</span>
       <span aria-hidden="true">·</span>
-      <span>{{ selectedOpportunity.customer_name || ('客户 #' + selectedOpportunity.customer_id) }}</span>
+      <span>{{ selectedOpportunity.customer_name || '客户信息缺失' }}</span>
       <span aria-hidden="true">·</span>
-      <span>负责人 {{ ownerLabel(selectedOpportunity.owner_user_id) }}</span>
+      <span>负责人 {{ ownerLabel(selectedOpportunity.owner_user_id) }}<span v-if="opportunityOwnerMissing" class="crm-opportunity-warning-chip">账号已失效</span></span>
     </p>
   </div>
   <div class="crm-detail-head-actions crm-opportunity-head-actions">
@@ -4094,8 +4166,7 @@ onMounted(async () => {
     <button type="button" class="crm-opportunity-close" aria-label="关闭商机详情" @click="selectedOpportunity = null"><ConsoleIcon name="close" /></button>
   </div>
 </header>
-<div class="crm-opportunity-main">
-  <section class="crm-opportunity-metrics" aria-label="商机核心指标">
+<section class="crm-opportunity-metrics" aria-label="商机核心指标">
     <div class="crm-opportunity-metric crm-opportunity-metric--primary">
       <span>预计金额</span>
       <strong>{{ formatAmount(selectedOpportunity.expected_amount) }}</strong>
@@ -4124,8 +4195,8 @@ onMounted(async () => {
   </p>
   <section class="crm-detail-card crm-opportunity-progress-card" aria-label="商机阶段进度">
     <div class="crm-opportunity-card-head">
-      <div><h3>商机阶段</h3><p class="crm-note">7 段漏斗，含终态；阶段推进需要单独留痕。</p></div>
-      <span class="crm-opportunity-progress-count">{{ opportunityStageDoneCount }} / {{ opportunityStageSnapshot.length }} 已完成</span>
+      <h3>阶段进度</h3>
+      <span class="crm-opportunity-progress-current">当前：{{ selectedOpportunity.current_stage }} · {{ opportunityStageDoneCount }} / {{ opportunityStageSnapshot.length }} 已完成 · 阶段推进需单独留痕</span>
     </div>
     <div class="crm-stage-progress">
       <div v-for="step in opportunityStageSnapshot" :key="step.label" class="crm-progress-step" :class="[step.state, step.state === 'current' && step.terminal ? 'is-' + step.terminal : '']">
@@ -4134,12 +4205,14 @@ onMounted(async () => {
       </div>
     </div>
   </section>
+  <div class="crm-opportunity-workspace">
+  <div class="crm-opportunity-main">
   <div class="crm-opportunity-tabs" role="tablist" aria-label="商机详情分区">
-    <button type="button" role="tab" :aria-selected="opportunityDetailTab === 'overview'" :class="{ active: opportunityDetailTab === 'overview' }" @click="opportunityDetailTab = 'overview'">概览</button>
-    <button type="button" role="tab" :aria-selected="opportunityDetailTab === 'presale'" :class="{ active: opportunityDetailTab === 'presale' }" @click="opportunityDetailTab = 'presale'">售前任务 <span class="crm-opportunity-tab-count">{{ opportunityPresaleCount }}</span></button>
-    <button type="button" role="tab" :aria-selected="opportunityDetailTab === 'activity'" :class="{ active: opportunityDetailTab === 'activity' }" @click="opportunityDetailTab = 'activity'">跟进与阶段 <span class="crm-opportunity-tab-count">{{ opportunityActivityCount }}</span></button>
+    <button id="opportunity-tab-overview" type="button" role="tab" aria-controls="opportunity-panel-overview" :aria-selected="opportunityDetailTab === 'overview'" :class="{ active: opportunityDetailTab === 'overview' }" @click="opportunityDetailTab = 'overview'">概览</button>
+    <button id="opportunity-tab-presale" type="button" role="tab" aria-controls="opportunity-panel-presale" :aria-selected="opportunityDetailTab === 'presale'" :class="{ active: opportunityDetailTab === 'presale' }" @click="opportunityDetailTab = 'presale'">售前任务 <span class="crm-opportunity-tab-count">{{ opportunityPresaleCount }}</span></button>
+    <button id="opportunity-tab-activity" type="button" role="tab" aria-controls="opportunity-panel-activity" :aria-selected="opportunityDetailTab === 'activity'" :class="{ active: opportunityDetailTab === 'activity' }" @click="opportunityDetailTab = 'activity'">跟进与阶段 <span class="crm-opportunity-tab-count">{{ opportunityActivityCount }}</span></button>
   </div>
-  <section v-if="opportunityDetailTab === 'overview'" class="crm-opportunity-tab-panel" role="tabpanel" aria-label="商机概览">
+  <section v-if="opportunityDetailTab === 'overview'" id="opportunity-panel-overview" class="crm-opportunity-tab-panel" role="tabpanel" aria-labelledby="opportunity-tab-overview">
     <div class="crm-opportunity-overview-grid">
       <section class="crm-detail-card crm-opportunity-facts-card">
         <div class="crm-opportunity-card-head">
@@ -4148,7 +4221,7 @@ onMounted(async () => {
         </div>
         <dl class="crm-opportunity-facts">
           <div><dt>商机编号</dt><dd>{{ selectedOpportunity.opportunity_no }}</dd></div>
-          <div><dt>客户</dt><dd>{{ selectedOpportunity.customer_name || ('客户 #' + selectedOpportunity.customer_id) }}</dd></div>
+          <div><dt>客户</dt><dd>{{ selectedOpportunity.customer_name || '客户信息缺失' }}</dd></div>
           <div><dt>负责人</dt><dd>{{ ownerLabel(selectedOpportunity.owner_user_id) }}</dd></div>
           <div><dt>预计签单</dt><dd>{{ formatDate(selectedOpportunity.expected_sign_date) }}</dd></div>
           <div><dt>系统数量</dt><dd>{{ selectedOpportunity.system_count || 0 }}</dd></div>
@@ -4166,8 +4239,24 @@ onMounted(async () => {
         </div>
       </section>
     </div>
+    <section v-if="followups.length" class="crm-detail-card crm-opportunity-recent" aria-label="最近跟进">
+      <div class="crm-opportunity-card-head">
+        <h3>最近跟进</h3>
+        <button type="button" class="crm-link-button" @click="opportunityDetailTab = 'activity'">查看全部</button>
+      </div>
+      <ol class="crm-opportunity-timeline crm-opportunity-recent-list">
+        <li v-for="item in followups.slice(0, 2)" :key="`recent-${item.id}`">
+          <span class="crm-opportunity-timeline-dot" aria-hidden="true"></span>
+          <div class="crm-opportunity-timeline-body">
+            <header><strong>{{ followupTypeText(item.type) }}</strong><time>{{ formatDate(item.followed_at) }}</time></header>
+            <p>{{ item.content }}</p>
+            <small><span v-if="item.followed_by">由 {{ ownerLabel(item.followed_by) }} 记录</span><span v-if="item.next_follow_at"> · 下次跟进 {{ formatDate(item.next_follow_at) }}</span></small>
+          </div>
+        </li>
+      </ol>
+    </section>
   </section>
-  <section v-else-if="opportunityDetailTab === 'presale'" class="crm-opportunity-tab-panel" role="tabpanel" aria-label="关联售前任务">
+  <section v-else-if="opportunityDetailTab === 'presale'" id="opportunity-panel-presale" class="crm-opportunity-tab-panel" role="tabpanel" aria-labelledby="opportunity-tab-presale">
     <section class="crm-detail-card crm-opportunity-presale" aria-labelledby="opportunity-presale-heading">
       <div class="crm-panel-heading">
         <div><h3 id="opportunity-presale-heading">关联售前任务</h3><p class="crm-note">售前状态独立流转，不会自动修改商机阶段。</p></div>
@@ -4186,7 +4275,7 @@ onMounted(async () => {
       </div>
     </section>
   </section>
-  <section v-else class="crm-opportunity-tab-panel" role="tabpanel" aria-label="跟进与阶段历史">
+  <section v-else id="opportunity-panel-activity" class="crm-opportunity-tab-panel" role="tabpanel" aria-labelledby="opportunity-tab-activity">
     <div class="crm-opportunity-activity-grid">
       <section class="crm-detail-card crm-opportunity-activity-card">
         <div class="crm-opportunity-card-head"><h3>跟进记录</h3><span class="crm-opportunity-tab-count">{{ followups.length }}</span></div>
@@ -4219,44 +4308,47 @@ onMounted(async () => {
     </div>
   </section>
 </div>
-<div class="crm-opportunity-actions crm-actions">
-  <button type="button" @click="selectedOpportunity = null">关闭</button>
-  <template v-if="selectedOpportunity.opp_status !== 'VOID'">
-    <button type="button" class="primary" @click="followupDialog = true"><ConsoleIcon name="plus" />添加跟进</button>
-    <button type="button" @click="openOwnerEditor">变更负责人</button>
-    <button v-if="canManageOpportunityTeam && opportunityTeamDirectoryAvailable" type="button" @click="openTeamEditor">维护团队</button>
-    <button v-if="selectedOpportunity.terminal_pending_type && selectedOpportunity.terminal_pending_type !== 'NONE'" type="button" class="primary" @click="terminalDialog = true">补全终态待办</button>
-    <button type="button" class="danger" @click="changeOpportunityStatus('void')">作废</button>
-  </template>
-  <button v-else type="button" class="primary" @click="changeOpportunityStatus('restore')">恢复</button>
-</div>
-      <div v-if="selectedOpportunity" class="crm-opportunity-side-rail" aria-label="商机补充信息">
-    <aside class="crm-opportunity-attachment-panel crm-opportunity-team-panel" aria-label="商机团队">
-<h3>商机团队</h3><p class="crm-note">人员用户名与有效组织实时取自基础平台权威目录。</p><p v-if="!opportunityTeamDirectoryAvailable" class="crm-alert warning" role="status">基础平台人员目录暂不可用；团队维护已安全关闭。</p><p v-if="!opportunityTeam.length">当前无辅助团队成员</p><ul class="crm-team-summary"><li v-for="member in opportunityTeam" :key="member.user_id"><strong>{{ platformUserName(member) }}</strong> · {{ teamRoleText(member.role) }}<br><small>{{ teamMemberOrganizations(member) }}</small><em v-if="member.directory_status === 'NOT_AVAILABLE'">已停用或不再具有本应用授权</em></li></ul>
-    </aside>
-    <!-- 三个 .crm-opportunity-attachment-panel 共享 .crm-opportunity-side-rail 宿主，
-         一对渐隐伪元素只能对齐一个矩形；这里只标记真正含宽表格、会横向滚动的任期明细。 -->
-    <aside v-if="selectedOpportunity" class="crm-opportunity-attachment-panel" data-table-scroll aria-label="商机团队任期明细">
-      <h3>团队任期明细</h3>
-      <p class="crm-note">每次加入、移出、重新加入和角色变化独立记录；“迁移快照”仅代表账本启用时观察到的状态，加入和移出时间未知，不推测更早历史。</p>
-      <ListState v-if="opportunityMemberTermsLoading || opportunityMemberTermsError || !opportunityMemberTerms.length" :loading="opportunityMemberTermsLoading" :error="opportunityMemberTermsError" error-title="团队任期明细加载失败" empty-title="暂无任期明细" compact @retry="loadOpportunityMemberTerms()" />
+      <div v-if="selectedOpportunity" class="crm-opportunity-side-rail" aria-label="商机关键资料">
+    <div class="crm-opportunity-rail-head"><h2>关键资料</h2></div>
+    <aside class="crm-opportunity-attachment-panel crm-opportunity-team-panel" data-table-scroll aria-label="商机团队">
+      <div class="crm-opportunity-rail-card-head">
+        <h3>商机团队</h3>
+        <button v-if="canManageOpportunityTeam && opportunityTeamDirectoryAvailable && selectedOpportunity.opp_status !== 'VOID'" type="button" class="crm-link-button" @click="openTeamEditor">维护团队</button>
+      </div>
+      <p v-if="!opportunityTeamDirectoryAvailable" class="crm-alert warning" role="status">基础平台人员目录暂不可用；团队维护已安全关闭。</p>
+      <div v-if="!opportunityTeam.length" class="crm-opportunity-team-empty">
+        <span class="crm-opportunity-empty-avatar" aria-hidden="true">团</span>
+        <span>当前无辅助团队成员<small>来自基础平台权威目录</small></span>
+      </div>
       <template v-else>
-        <table><thead><tr><th scope="col">成员</th><th scope="col">角色</th><th scope="col">开始 / 快照</th><th scope="col">结束</th><th scope="col">操作人</th><th scope="col">来源</th></tr></thead><tbody><tr v-for="term in opportunityMemberTerms" :key="term.id"><td>{{ ownerLabel(term.user_id) }}</td><td>{{ teamRoleText(term.role) }}</td><td>{{ term.source_kind === 'LEGACY_SNAPSHOT' ? `快照于 ${formatDate(term.snapshot_at)}` : formatDate(term.started_at) }}</td><td>{{ term.source_kind === 'LEGACY_SNAPSHOT' ? (term.ended_at ? formatDate(term.ended_at) : (term.active_at_snapshot ? '尚在团队' : '迁移前未知')) : formatDate(term.ended_at) }}</td><td>{{ term.source_kind === 'LEGACY_SNAPSHOT' ? '迁移程序观察' : ownerLabel(term.started_by) }}<template v-if="term.ended_by"> → {{ ownerLabel(term.ended_by) }}</template></td><td>{{ term.source_kind === 'LEGACY_SNAPSHOT' ? (term.active_at_snapshot ? '迁移快照（当时在组）' : '迁移快照（当时已移出）') : '完整记录' }}</td></tr></tbody></table>
-        <PaginationBar class="crm-pagination" label="团队任期明细分页" :page="opportunityMemberTermsPage.number" :total="opportunityMemberTermsPage.total" :page-size="opportunityMemberTermsPage.size" :loading="opportunityMemberTermsLoading" @change="page => loadOpportunityMemberTerms(undefined, page)" />
+        <ul class="crm-team-summary">
+          <li v-for="member in visibleOpportunityTeam" :key="member.user_id"><strong>{{ platformUserName(member) }}</strong> · {{ teamRoleText(member.role) }}<br><small>{{ teamMemberOrganizations(member) }}</small><em v-if="member.directory_status === 'NOT_AVAILABLE'">已停用或不再具有本应用授权</em></li>
+        </ul>
+        <button v-if="opportunityTeam.length > 3" type="button" class="crm-link-button crm-opportunity-team-toggle" @click="opportunityTeamExpanded = !opportunityTeamExpanded">{{ opportunityTeamExpanded ? '收起' : `查看全部 ${opportunityTeam.length} 人` }}</button>
+        <p class="crm-opportunity-rail-note">人员用户名与有效组织实时取自基础平台权威目录。</p>
       </template>
+      <button v-if="canManageOpportunityTeam && opportunityTeamDirectoryAvailable && selectedOpportunity.opp_status !== 'VOID'" type="button" class="crm-opportunity-rail-action" @click="openTeamEditor">从人员目录添加</button>
     </aside>
-    <aside v-if="selectedOpportunity && canReadOpportunityAttachments" class="crm-opportunity-attachment-panel" aria-label="商机可信附件">
-      <h3>可信附件</h3>
-      <p v-if="opportunityAttachmentLoading">正在加载附件状态…</p>
+    <aside v-if="selectedOpportunity && canReadOpportunityAttachments" class="crm-opportunity-attachment-panel crm-opportunity-attachment-card" aria-label="商机可信附件">
+      <div class="crm-opportunity-rail-card-head">
+        <h3>可信附件</h3>
+        <span v-if="opportunityAttachmentLoading" class="crm-opportunity-rail-state">读取中…</span>
+      </div>
       <p v-if="opportunityAttachmentError" class="crm-alert error" role="alert">{{ opportunityAttachmentError }}</p>
-      <p v-if="opportunityAttachmentCapabilities && !opportunityAttachmentCapabilities.upload_available" class="crm-note">当前未配置可信文件存储或安全校验，上传已安全关闭；系统不会把文件内容写入 CRM 数据库。</p>
+      <p v-if="opportunityAttachmentCapabilities && !opportunityAttachmentCapabilities.upload_available" class="crm-alert warning" role="status">当前未配置可信文件存储或安全校验，上传已安全关闭；系统不会把文件内容写入 CRM 数据库。</p>
       <ul v-if="opportunityAttachments.length" class="crm-attachment-list">
         <li v-for="item in opportunityAttachments" :key="item.id"><span><strong>{{ item.file_name }}</strong><br>{{ opportunityAttachmentStatusText(item.scan_status) }} · {{ item.size_bytes }} 字节</span><button type="button" :disabled="!canDownloadOpportunityAttachments || !opportunityAttachmentCapabilities?.download_available || (item.file_status !== 'READY' && item.scan_status !== 'CLEAN')" @click="downloadTrustedOpportunityAttachment(item)">下载</button></li>
       </ul>
-      <p v-else-if="!opportunityAttachmentLoading" class="crm-note">暂无附件。</p>
+      <p v-else-if="!opportunityAttachmentLoading" class="crm-opportunity-rail-note">暂无附件；上传后自动送检，CLEAN 后才可下载。</p>
       <div v-if="canUploadOpportunityAttachments" class="crm-attachment-upload">
-        <input type="file" accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx,application/pdf,image/png,image/jpeg,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" :disabled="!opportunityAttachmentCapabilities?.upload_available || opportunityAttachmentLoading" @change="selectOpportunityAttachment">
-        <button type="button" :disabled="!opportunityAttachmentFile || !opportunityAttachmentCapabilities?.upload_available || opportunityAttachmentLoading" @click="uploadOpportunityAttachment">上传并校验</button>
+        <label class="crm-attachment-dropzone" :class="{ 'is-disabled': !opportunityAttachmentCapabilities?.upload_available || opportunityAttachmentLoading }">
+          <input class="crm-visually-hidden" type="file" accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx,application/pdf,image/png,image/jpeg,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" :disabled="!opportunityAttachmentCapabilities?.upload_available || opportunityAttachmentLoading" @change="selectOpportunityAttachment">
+          <strong>拖拽文件到这里，或点击选择</strong>
+          <small>上传后自动送检，CLEAN 后才可下载</small>
+          <span class="crm-attachment-formats" aria-hidden="true"><span>PDF</span><span>PNG</span><span>JPG</span><span>DOCX</span><span>XLSX</span></span>
+        </label>
+        <p v-if="opportunityAttachmentFile" class="crm-attachment-selected">已选择：{{ opportunityAttachmentFile.name }}</p>
+        <button v-if="opportunityAttachmentFile" type="button" class="crm-attachment-upload-button" :disabled="!opportunityAttachmentFile || !opportunityAttachmentCapabilities?.upload_available || opportunityAttachmentLoading" @click="uploadOpportunityAttachment">上传并校验</button>
       </div>
     </aside>
     <OpportunityCommercialRecordsPanel
@@ -4273,7 +4365,10 @@ onMounted(async () => {
     <aside
       v-if="qbLaunchQuotationAvailable || qbLaunchBidAvailable || qbActiveQueryMode === 'READY' || opportunityExternalStatus || opportunityExternalStatusError || ['MISMATCH', 'APPROVED_QUOTE_AMOUNT_MISSING'].includes(opportunityQuoteAmountCheck?.status)"
       class="crm-opportunity-external-panel" aria-label="外部报价投标状态">
-      <h3>外部报价 / 投标</h3>
+      <div class="crm-opportunity-rail-card-head">
+        <h3>报价 / 投标</h3>
+        <span class="crm-opportunity-rail-state">{{ opportunityExternalStatus ? '已回传' : '未开始' }}</span>
+      </div>
       <p v-if="opportunityExternalStatusLoading">正在加载外部状态…</p>
       <p v-else-if="opportunityExternalStatusError" class="crm-alert error" role="alert">{{ opportunityExternalStatusError }} <button type="button" @click="loadOpportunityExternalStatus()">重试</button></p>
       <dl v-else-if="opportunityExternalStatus">
@@ -4282,7 +4377,11 @@ onMounted(async () => {
         <dt>来源金额</dt><dd>{{ opportunityExternalStatus.source_amount || '—' }}</dd>
         <dt>状态时间</dt><dd>{{ formatDate(opportunityExternalStatus.changed_at) }}</dd>
       </dl>
-      <p v-else class="crm-note">暂无可信回调快照。报价和投标业务仍由来源系统负责。</p><p v-if="qbActiveQueryMode === 'CALLBACK_ONLY'" class="crm-note">当前为回调快照模式，未启用报价/投标主动查询；状态不会被伪装成实时查询结果。</p>
+      <div v-else class="crm-opportunity-quote-empty">
+        <div class="crm-opportunity-quote-row"><span>报价单</span><b>未创建</b></div>
+        <div class="crm-opportunity-quote-row"><span>投标</span><b>未发起</b></div>
+      </div>
+      <p v-if="qbActiveQueryMode === 'CALLBACK_ONLY'" class="crm-opportunity-rail-note">当前为回调快照模式，未启用报价/投标主动查询；状态不会被伪装成实时查询结果。</p>
       <p v-if="opportunityQuoteAmountCheck?.status === 'MISMATCH' && opportunityQuoteAmountCheck.opportunity_version === selectedOpportunity.version" class="crm-alert warning" role="status">
         金额提示：商机预计金额 {{ opportunityQuoteAmountCheck.expected_amount }} 与最新仍有效的已通过报价
         {{ opportunityQuoteAmountCheck.approved_quote_amount }} 不一致（{{ opportunityQuoteAmountCheck.approved_quote_source_id }}）。
@@ -4295,6 +4394,7 @@ onMounted(async () => {
         <button type="button" :disabled="!qbLaunchQuotationAvailable || Boolean(opportunityLaunchLoading)" :title="qbLaunchQuotationAvailable ? '' : '报价短效安全调起未配置'" @click="launchOpportunityExternal('报价')">{{ opportunityLaunchLoading === '报价' ? '正在生成…' : '生成报价' }}</button>
         <button type="button" :disabled="!qbLaunchBidAvailable || Boolean(opportunityLaunchLoading)" :title="qbLaunchBidAvailable ? '' : '投标短效安全调起未配置'" @click="launchOpportunityExternal('投标')">{{ opportunityLaunchLoading === '投标' ? '正在生成…' : '发起投标' }}</button>
       </div>
+      <p v-if="!opportunityExternalStatus" class="crm-opportunity-rail-note">进入报价 / 投标阶段后可用；状态由来源系统回传。</p>
       <p v-if="opportunityLaunchError" class="crm-alert error" role="alert">{{ opportunityLaunchError }}</p>
       <OpportunityWinConfirmationPanel v-if="opportunityWinConfirmation?.confirmation" readonly :confirmation-detail="opportunityWinConfirmation" />
       <p v-if="opportunityWinConfirmationError" class="crm-alert warning" role="alert">{{ opportunityWinConfirmationError }} <button @click="loadOpportunityWinConfirmation">重试读取依据</button></p>
@@ -4308,8 +4408,59 @@ onMounted(async () => {
       <p v-else-if="canTransferOpportunity && selectedOpportunity.current_stage === '已签约' && !contractTransferAvailable" class="crm-note">转合同能力未启用或尚未就绪，未产生转交任务。</p>
       <p v-else-if="canTransferOpportunity && winConfirmationMode === 'contract' && selectedOpportunity.current_stage === '已签约' && !selectedOpportunity.contract_ref" class="crm-note">请先补全并验证合同，再转交合同系统。</p>
     </aside>
+    <button ref="opportunityTermsEntryRef" type="button" class="crm-opportunity-term-entry" aria-haspopup="dialog" :aria-expanded="opportunityTermsDrawerOpen" @click="openOpportunityTermsDrawer">
+      <span><strong>团队任期明细</strong><small>{{ opportunityMemberTermsPage.total || opportunityMemberTerms.length }} 条记录</small></span>
+      <span>查看 ›</span>
+    </button>
   </div>
+  </div>
+  <footer class="crm-opportunity-actions crm-actions">
+    <div class="crm-opportunity-actions__meta">
+      <span>负责人 <strong>{{ ownerLabel(selectedOpportunity.owner_user_id) }}</strong><span v-if="opportunityOwnerMissing" class="crm-opportunity-warning-chip">账号已失效</span></span>
+      <span aria-hidden="true">·</span>
+      <span>最近更新 {{ formatDate(selectedOpportunity.updated_at) }}</span>
+    </div>
+    <div class="crm-opportunity-actions__buttons">
+      <button type="button" @click="selectedOpportunity = null">关闭</button>
+      <template v-if="selectedOpportunity.opp_status !== 'VOID'">
+        <div ref="opportunityMoreRef" class="crm-rule-config crm-opportunity-more">
+          <button type="button" aria-haspopup="menu" :aria-expanded="opportunityMoreMenuOpen" @click="toggleOpportunityMoreMenu">更多操作</button>
+          <div v-if="opportunityMoreMenuOpen" class="crm-rule-config__menu crm-opportunity-more__menu" role="menu">
+            <button type="button" role="menuitem" class="crm-rule-config__item" @click="runOpportunityMore('owner')">变更负责人</button>
+            <button v-if="canManageOpportunityTeam && opportunityTeamDirectoryAvailable" type="button" role="menuitem" class="crm-rule-config__item" @click="runOpportunityMore('team')">维护团队</button>
+            <button type="button" role="menuitem" class="crm-rule-config__item crm-opportunity-more__danger" @click="runOpportunityMore('void')">作废</button>
+          </div>
+        </div>
+        <button type="button" class="primary" @click="followupDialog = true"><ConsoleIcon name="plus" />添加跟进</button>
+      </template>
+      <button v-else type="button" class="primary" @click="changeOpportunityStatus('restore')">恢复</button>
+    </div>
+  </footer>
   </article></div>
+    <div v-if="selectedOpportunity && opportunityTermsDrawerOpen" class="console-modal-backdrop crm-rule-drawer-backdrop crm-opportunity-terms-drawer" role="presentation" @click.self="closeOpportunityTermsDrawer">
+      <aside class="crm-rule-drawer" role="dialog" aria-modal="true" aria-labelledby="crm-opportunity-terms-title">
+        <header class="crm-rule-drawer__head">
+          <div>
+            <p class="console-modal-eyebrow">商机资料</p>
+            <h2 id="crm-opportunity-terms-title">团队任期明细</h2>
+            <p class="crm-note">每次加入、移出、重新加入和角色变化独立记录；“迁移快照”仅代表账本启用时观察到的状态，加入和移出时间未知，不推测更早历史。</p>
+          </div>
+          <button ref="opportunityTermsCloseRef" class="console-modal-close" type="button" aria-label="关闭团队任期明细" @click="closeOpportunityTermsDrawer"><ConsoleIcon name="close" /></button>
+        </header>
+        <div class="crm-rule-drawer__body">
+          <ListState v-if="opportunityMemberTermsLoading || opportunityMemberTermsError || !opportunityMemberTerms.length" :loading="opportunityMemberTermsLoading" :error="opportunityMemberTermsError" error-title="团队任期明细加载失败" empty-title="暂无任期明细" compact @retry="loadOpportunityMemberTerms()" />
+          <template v-else>
+            <div class="crm-opportunity-terms-table-wrap">
+              <table class="crm-data-table">
+                <thead><tr><th scope="col">成员</th><th scope="col">角色</th><th scope="col">开始 / 快照</th><th scope="col">结束</th><th scope="col">操作人</th><th scope="col">来源</th></tr></thead>
+                <tbody><tr v-for="term in opportunityMemberTerms" :key="term.id"><td>{{ ownerLabel(term.user_id) }}</td><td>{{ teamRoleText(term.role) }}</td><td>{{ term.source_kind === 'LEGACY_SNAPSHOT' ? `快照于 ${formatDate(term.snapshot_at)}` : formatDate(term.started_at) }}</td><td>{{ term.source_kind === 'LEGACY_SNAPSHOT' ? (term.ended_at ? formatDate(term.ended_at) : (term.active_at_snapshot ? '尚在团队' : '迁移前未知')) : formatDate(term.ended_at) }}</td><td>{{ term.source_kind === 'LEGACY_SNAPSHOT' ? '迁移程序观察' : ownerLabel(term.started_by) }}<template v-if="term.ended_by"> → {{ ownerLabel(term.ended_by) }}</template></td><td>{{ term.source_kind === 'LEGACY_SNAPSHOT' ? (term.active_at_snapshot ? '迁移快照（当时在组）' : '迁移快照（当时已移出）') : '完整记录' }}</td></tr></tbody>
+              </table>
+            </div>
+            <PaginationBar class="crm-pagination" label="团队任期明细分页" :page="opportunityMemberTermsPage.number" :total="opportunityMemberTermsPage.total" :page-size="opportunityMemberTermsPage.size" :loading="opportunityMemberTermsLoading" @change="page => loadOpportunityMemberTerms(undefined, page)" />
+          </template>
+        </div>
+      </aside>
+    </div>
     <div v-if="presaleCreateDialog && selectedOpportunity" class="console-modal-backdrop crm-opportunity-presale-create-backdrop" role="presentation" @click.self="closeOpportunityPresaleCreate">
       <article class="console-detail-modal crm-opportunity-presale-create-dialog" role="dialog" aria-modal="true" aria-labelledby="opportunity-presale-create-heading">
         <header>

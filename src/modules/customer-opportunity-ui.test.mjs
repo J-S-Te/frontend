@@ -327,17 +327,33 @@ test('商机详情看板先展示核心指标，再按概览/售前/跟进分区
   assert.match(view, /暂无阶段变更记录/)
   assert.match(style, /\.crm-opportunity-metrics \{[^}]*grid-template-columns: repeat\(4/)
   assert.match(style, /\.crm-opportunity-tabs \{[^}]*border-bottom: 1px solid/)
-  assert.match(style, /\.crm-opportunity-overview-grid \{[^}]*grid-template-columns: minmax\(0, 1\.15fr\)/)
+  assert.match(style, /\.crm-opportunity-overview-grid \{[^}]*grid-template-columns: minmax\(0, 1\.35fr\)/)
 })
 
 test('商机补充信息使用统一滚动轨道，避免团队任期、附件和外部状态浮层重叠', () => {
   assert.match(view, /class="crm-opportunity-side-rail"/)
   assert.match(style, /\.crm-opportunity-side-rail\s*\{/)
   assert.match(style, /\.crm-opportunity-attachment-panel,[\s\S]*\.crm-opportunity-external-panel\s*\{[\s\S]*position:\s*static/)
-  assert.match(style, /\.crm-opportunity-detail\s*\{[\s\S]*max-height:\s*calc\(100vh - 48px\)[\s\S]*overflow:\s*hidden/)
-  assert.match(style, /\.crm-opportunity-main\s*\{[\s\S]*min-height:\s*0[\s\S]*overflow:\s*auto/)
-  assert.match(style, /\.crm-opportunity-actions\s*\{[\s\S]*justify-content:\s*flex-start/)
-  assert.match(style, /\.crm-opportunity-actions > button\s*\{[\s\S]*max-width:\s*100%[\s\S]*flex:\s*0 1 auto/)
+  assert.match(style, /\.crm-opportunity-detail\s*\{[\s\S]*max-height:\s*calc\(100vh - 48px\)[\s\S]*overflow-y:\s*auto/)
+  assert.match(style, /\.crm-opportunity-main\s*\{[\s\S]*min-height:\s*0[\s\S]*overflow:\s*visible/)
+  assert.match(style, /\.crm-opportunity-detail \.crm-opportunity-actions\s*\{[\s\S]*justify-content:\s*space-between/)
+  assert.match(style, /\.crm-opportunity-actions__buttons > button\s*\{[\s\S]*min-height:\s*34px/)
+  assert.match(style, /\.crm-opportunity-workspace\s*\{[\s\S]*grid-template-columns:\s*minmax\(0, 1fr\) 340px/)
+})
+
+test('商机详情按通栏带 + 工作区排布，资料栏不再先于主内容或操作条', () => {
+  const workspaceIndex = view.indexOf('class="crm-opportunity-workspace"')
+  const mainIndex = view.indexOf('class="crm-opportunity-main"')
+  const railIndex = view.indexOf('class="crm-opportunity-side-rail"')
+  const actionsIndex = view.indexOf('class="crm-opportunity-actions crm-actions"')
+  assert.ok(workspaceIndex > 0 && mainIndex > workspaceIndex, '工作区应先于主栏')
+  assert.ok(railIndex > mainIndex, '资料栏应排在主内容之后')
+  assert.ok(actionsIndex > railIndex, '操作条应是详情 DOM 的最后一节')
+  const mainSection = view.slice(view.indexOf('<div class="crm-opportunity-main">'), view.indexOf('class="crm-opportunity-side-rail"'))
+  assert.doesNotMatch(mainSection, /class="crm-opportunity-metrics"/, '指标条不应被塞回主栏')
+  assert.doesNotMatch(style, /content:\s*'操作区'/)
+  assert.doesNotMatch(style, /crm-progress-step[^}]*flex:\s*1 0 80px/)
+  assert.match(view, /class="crm-rule-drawer"[^>]*aria-labelledby="crm-opportunity-terms-title"/)
 })
 
 test('售前预警仅使用当前基础平台用户身份', () => {
