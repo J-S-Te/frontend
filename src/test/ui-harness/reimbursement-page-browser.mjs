@@ -162,6 +162,7 @@ const notificationsStub = `export async function listInbox() {
 export async function getUnreadCount() { return { unread_count: 1 } }
 export async function getNotification() { return { title: '审批待办', content: '报销单 BX-2026-0001 等待审批。', target_url: '/reimbursement/claims' } }
 export async function markNotificationRead() { return {} }
+export async function deleteReadNotifications() { return { deleted: 0 } }
 `
 
 const entry = `import { createApp } from 'vue'
