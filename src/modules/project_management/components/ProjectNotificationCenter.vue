@@ -1,4 +1,5 @@
 <script setup>
+import { useNotificationStream } from '@/modules/shared/composables/notificationStream.js'
 import { computed, onMounted, ref } from 'vue'
 import { formatUserError } from '../../shared/utils/userError.js'
 import { formatBusinessDateTime } from '../../shared/utils/businessTime.js'
@@ -88,6 +89,7 @@ async function deleteRead() {
   } finally { loading.value = false }
 }
 onMounted(load)
+useNotificationStream(load)
 </script>
 
 <template>

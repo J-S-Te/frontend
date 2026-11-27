@@ -1,4 +1,5 @@
 <script setup>
+import { useNotificationStream } from '@/modules/shared/composables/notificationStream.js'
 import { onMounted,ref,computed } from 'vue'
 import { deleteReadNotifications,listInbox,getNotification,getUnreadCount,markNotificationRead } from '../../platform/notifications/api/notifications.js'
 import { safeNotificationPath } from '../workspace.js'
@@ -57,6 +58,7 @@ async function deleteRead(){
 }
 function changeTab(next){tab.value=next;page.value=1;detail.value=null;load()}
 onMounted(load)
+useNotificationStream(load)
 </script>
 <template>
  <section class="expense-panel">

@@ -1,3 +1,4 @@
+import { useNotificationStream } from '../../shared/composables/notificationStream.js'
 import { onBeforeUnmount, ref } from 'vue'
 
 /**
@@ -94,6 +95,8 @@ function toggleNotifications() {
     window.clearTimeout(notificationAutoCloseTimer)
     notificationAutoCloseTimer = 0
   }
+
+  useNotificationStream(() => notificationOpen.value ? loadUnreadNotifications() : refreshNotificationCount())
 
   onBeforeUnmount(() => {
     disposeNotifications()

@@ -1,4 +1,5 @@
 <script setup>
+import { useNotificationStream } from '@/modules/shared/composables/notificationStream.js'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { hasPermission } from '@/modules/platform/auth/utils/principal'
 import LoadingState from '@/modules/platform/shared/components/LoadingState.vue'
@@ -102,6 +103,7 @@ async function retryFailed() {
 }
 async function saveSettings() { await runAction(async () => { Object.assign(settings, await updateNotificationSettings({ inboxEnabled: settings.inbox_enabled, reminderFrequency: settings.reminder_frequency, version: settings.version })) }, '通知设置已保存。') }
 onMounted(refresh)
+useNotificationStream(() => tab.value === 'inbox' ? refresh() : undefined)
 </script>
 
 <template>
