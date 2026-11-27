@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { implementationPlanReady, projectAllowsWorkflowNode } from './workflowNode.js'
+import * as workflow from './workflowNode.js'
+const { implementationPlanReady, projectAllowsWorkflowNode } = workflow
 
 test('回退到拆解的项目只属于拆解节点，不得泄漏到任何后续工作区', () => {
   assert.equal(projectAllowsWorkflowNode('待拆解确认', 'decomposition'), true)
@@ -28,4 +29,20 @@ test('实施计划只接收已完成责任分配、能力校验和特殊方法�
   assert.equal(implementationPlanReady({ ...ready, conflict_status: 'UNCHECKED' }), false)
   assert.equal(implementationPlanReady({ ...ready, special: '是', tech_review_status: 'PENDING' }), false)
   assert.equal(implementationPlanReady({ ...ready, special: '是', tech_review_status: 'APPROVED' }), true)
+})
+
+test('服务项准备状态在最新事件窗口缺失或滞后时仍可正确分流', () => {
+  const prepared = { preparation_confirmed: true }
+  const returned = { preparation_confirmed: false }
+  const confirmation = { type: 'PREPARATION_STARTED' }
+  const fieldReturn = { type: 'FIELD_RETURNED_TO_PREPARATION' }
+  const legacyReturn = { type: 'ROLLBACK_APPROVED', payload: { kind: 'FIELD_TO_PREPARATION' } }
+  assert.equal(workflow.serviceItemPreparationConfirmed(prepared), true)
+  assert.equal(workflow.serviceItemPreparationConfirmed(returned), false)
+  assert.equal(workflow.serviceItemPreparationConfirmed(returned, confirmation), false)
+  assert.equal(workflow.serviceItemPreparationConfirmed(prepared, fieldReturn), true)
+  assert.equal(workflow.serviceItemPreparationConfirmed({}, confirmation), true)
+  assert.equal(workflow.serviceItemPreparationConfirmed({}, fieldReturn), false)
+  assert.equal(workflow.serviceItemPreparationConfirmed({}, legacyReturn), false)
+  assert.equal(workflow.serviceItemPreparationConfirmed({}), null)
 })

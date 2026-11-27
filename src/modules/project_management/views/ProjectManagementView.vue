@@ -65,8 +65,12 @@ import SearchableSelect from '@/modules/project_management/components/Searchable
 import ServiceItemPicker from '@/modules/project_management/components/ServiceItemPicker.vue'
 import SignaturePad from '@/modules/project_management/components/SignaturePad.vue'
 import SupplementClosureDialog from '@/modules/project_management/components/SupplementClosureDialog.vue'
-import { implementationPlanReady, projectAllowsWorkflowNode } from '@/modules/project_management/workflowNode'
-import { countFieldOperations, listFieldOperations, processFieldQueue, removeFieldOperation, saveFieldOperation } from '@/modules/project_management/offlineFieldQueue'
+import {
+  implementationPlanReady, projectAllowsWorkflowNode, serviceItemPreparationConfirmed,
+} from '@/modules/project_management/workflowNode'
+import { listFieldOperations, processFieldQueue, removeFieldOperation, removeRejectedFieldOperation, saveFieldOperation } from '@/modules/project_management/offlineFieldQueue'
+import { acquireFieldPosition } from '@/modules/project_management/fieldGeolocation.js'
+import { resolveFieldCheckInState } from '@/modules/project_management/fieldCheckInState.js'
 import {
   PROJECT_ROLE_CODES,
   capabilityCodeKey,
@@ -113,6 +117,7 @@ import {
   reportStatusLabel,
   reportTechReviewLabel,
   selectedIDs,
+  serviceItemLabel,
   slaDueLabel,
   specialMethodLabel,
   specialMethodOptions,
@@ -179,6 +184,7 @@ import {
   revokeExecutionAssignment,
   revokeImplementationPlan,
   revokePreparation,
+  returnFieldToPreparation,
   requestRollback,
   decideRollback,
   withdrawRollback,
@@ -625,6 +631,10 @@ const operationForm = ref({ teamLeadID: '', projectManagerID: '', engineerIDs: '
 const planPersonnelDrafts = new Map()
 const pendingFieldSyncCount = ref(0)
 const fieldSyncing = ref(false)
+const pendingFieldOperations = ref([])
+const fieldQueueError = ref('')
+const fieldCheckInState = ref(null)
+let fieldLocationController = null
 const deviationSeverityOptions = Object.freeze([
   { value: 'LOW', label: '低' },
   { value: 'MEDIUM', label: '中' },
@@ -1277,13 +1287,17 @@ const selectedServiceItem = computed(() => selectedServiceItems.value[0] || null
 const selectedServiceProject = computed(() => selectedServiceItem.value ? projectByID.value.get(selectedServiceItem.value.project_id) || null : null)
 const selectedServiceOwner = computed(() => selectedServiceItem.value ? personLabel(selectedServiceItem.value.project_manager_id || selectedServiceItem.value.team_lead_id, '待指派') : '—')
 const selectedServiceDue = computed(() => formatBusinessDate(selectedServiceItem.value?.planned_end) || '待排期')
+const selectedPendingCheckIn = computed(() => pendingFieldOperations.value.find(operation =>
+  operation.kind === 'check-in' && operation.itemID === selectedServiceItem.value?.id && operation.ownerKey === fieldQueueOwner()))
+const selectedCheckInState = computed(() => resolveFieldCheckInState({ itemID: selectedServiceItem.value?.id, ownerKey: fieldQueueOwner(),
+  state: fieldCheckInState.value, pending: selectedPendingCheckIn.value, snapshot: fieldEvidenceSnapshot.value, error: fieldEvidenceError.value }))
 // 现场缺项判定（BIZ-PROJECT-06）：口径来自服务端 GET /service-items/:id/field-evidence，
 // 不再从 deliveryEvents（租户最近 500 条窗口）里挑事件推导。判定不可用即"未知"，
 // 未知不等于齐全——完成动作必须被拦下。
 const selectedFieldEvidence = computed(() => resolveFieldEvidenceVerdict({
   itemID: selectedServiceItem.value?.id || '',
   snapshot: fieldEvidenceSnapshot.value,
-  error: fieldEvidenceError.value,
+  error: fieldQueueError.value || fieldEvidenceError.value,
   pendingSyncCount: pendingFieldSyncCount.value,
   loading: fieldEvidenceLoading.value,
 }))
@@ -1347,7 +1361,7 @@ const workflowNodeEventTypes = new Set([
   'DECOMPOSITION_RETURNED', 'TEAM_ASSIGNED', 'EXECUTION_TEAM_ASSIGNED',
   'IMPLEMENTATION_PLANNED', 'IMPLEMENTATION_PLAN_REVOKED',
   'PREPARATION_STARTED', 'PREPARATION_REVOKED', 'FIELD_STARTED', 'FIELD_RECORD_SUBMITTED',
-  'FIELD_COMPLETED', 'ROLLBACK_APPROVED', 'REPORT_STATUS_UPDATED',
+  'FIELD_COMPLETED', 'FIELD_RETURNED_TO_PREPARATION', 'ROLLBACK_APPROVED', 'REPORT_STATUS_UPDATED',
 ])
 const latestWorkflowEventByItem = computed(() => {
   const latest = new Map()
@@ -1367,14 +1381,16 @@ const planningItems = computed(() => serviceItems.value.filter((item) => {
   return projectAllowsNode(item, 'planning') && implementationPlanReady(item)
 }))
 const preparationItems = computed(() => serviceItems.value.filter((item) => {
-  const event = latestWorkflowEvent(item)
-  if (item.status === '待实施') return projectAllowsNode(item, 'preparation')
-  return projectAllowsNode(item, 'preparation') && item.status === '实施准备中' && event?.type === 'ROLLBACK_APPROVED' && event.payload?.kind === 'FIELD_TO_PREPARATION'
+  if (!projectAllowsNode(item, 'preparation')) return false
+  if (item.status === '待实施') return true
+  return item.status === '实施准备中'
+    && serviceItemPreparationConfirmed(item, latestWorkflowEvent(item)) === false
 }))
 const implementationItems = computed(() => serviceItems.value.filter((item) => {
-  const event = latestWorkflowEvent(item)
-  if (item.status === '实施中') return projectAllowsNode(item, 'implementation')
-  return projectAllowsNode(item, 'implementation') && item.status === '实施准备中' && event?.type === 'PREPARATION_STARTED'
+  if (!projectAllowsNode(item, 'implementation')) return false
+  if (item.status === '实施中') return true
+  return item.status === '实施准备中'
+    && serviceItemPreparationConfirmed(item, latestWorkflowEvent(item)) === true
 }))
 const implementationProjectCount = computed(() => implementationKanbanColumns.value
   .reduce((total, column) => total + column.count, 0))
@@ -1654,6 +1670,11 @@ watch(decompositionProjects, (items) => {
 }, { immediate: true })
 const currentDecompositionItems = computed(() => decompositionItems.value.filter((item) => item.project_id === selectedDecompositionProjectID.value))
 const decompositionProject = computed(() => projectByID.value.get(selectedDecompositionProjectID.value) || null)
+const decompositionProjectName = computed(() => decompositionProject.value?.name?.trim() || '未提供项目名称')
+const decompositionSourceLabel = computed(() => {
+  const project = decompositionProject.value
+  return `合同 ${project?.contract || '—'} · ${project?.customer || '未提供客户名称'}`
+})
 // 补充协议关账入口：只有 supplement_status=REQUIRED 且具备拆解管理权限才可提交；
 // 缺少权限时保留说明而不是让按钮“看起来能点、点了必然 403”。
 const decompositionSupplementClosure = computed(() => supplementClosureAvailability(decompositionProject.value, permissionSet.value))
@@ -1703,6 +1724,17 @@ const operationRows = computed(() => ({
   standards: [],
   reports: reportItems.value.map((item) => { const project = projectByID.value.get(item.project_id); return { id: item.id, name: `${item.id} · ${item.site}`, detail: `${project?.customer || item.project_id} / 报告${reportStatusLabel[item.report_status] || item.report_status}`, owner: personLabel(item.project_manager_id, project?.manager || '待指派'), state: reportStatusLabel[item.report_status] || item.report_status, progress: (reportStatusRank[item.report_status] || 0) * 20, due: item.report_updated_at ? formatBusinessDate(item.report_updated_at) || '待排期' : formatBusinessDate(item.planned_end) || '待排期', report_status: item.report_status } }),
 }[activeSection.value] || []))
+
+// 用途：按真实服务项补充事项行的项目与系统展示，保留原事项身份。
+// 参数：row 为当前操作台已有的事项行，异常事项通过原事件关联服务项。
+// 返回值：主显示名称与次要服务项编号；非服务项事项沿用原名称。
+function operationRowIdentity(row) {
+  const deviation = activeSection.value === 'exceptions'
+    ? pendingDeviations.value.find(event => event.id === row.id) : null
+  const item = itemByID.value.get(deviation?.service_item_id || row.id)
+  if (!item) return { label: row.name, code: '' }
+  return { label: serviceItemLabel(item, projectByID.value.get(item.project_id)), code: item.id }
+}
 
 const rules = ref([])
 function applicationRoleLabel(roleCode) {
@@ -2201,10 +2233,11 @@ async function refreshAfterWrite() {
   }
 }
 
-// refreshSelectedFieldEvidence 拉取当前服务项的现场证据判定（BIZ-PROJECT-06）。
-// 现场操作同步成功后必须重新拉取：本地队列与事件流都是判定输入，旧结论不能沿用。
-// 拉取失败时清空快照并记录原因——界面据此显示"未知"，完成动作按 fail-closed 拒绝。
+// 用途：拉取当前服务项的服务端现场证据，拒绝跨账号或过期请求回填。
+// 参数：reportError 控制是否向用户展示读取失败提示。
+// 返回值：无；失败清空证据并记录原因，完成门禁仍按未知处理。
 async function refreshSelectedFieldEvidence({ reportError = false } = {}) {
+  const ownerKey = fieldQueueOwner()
   const itemID = selectedServiceItem.value?.id || ''
   const ticket = fieldEvidenceScope.begin(`FIELD_EVIDENCE:${itemID}`)
   if (!itemID) {
@@ -2224,7 +2257,8 @@ async function refreshSelectedFieldEvidence({ reportError = false } = {}) {
       fieldEvidenceError.value = '服务端未返回有效的缺项判定'
       return
     }
-    fieldEvidenceSnapshot.value = snapshot
+    if (ownerKey !== fieldQueueOwner()) return
+    fieldEvidenceSnapshot.value = { ...snapshot, ownerKey }
     fieldEvidenceError.value = ''
   } catch (error) {
     if (!fieldEvidenceScope.isCurrent(ticket)) return
@@ -2703,6 +2737,9 @@ function selectServiceItem(item) {
   fieldEvidenceError.value = ''
   refreshSelectedFieldEvidence()
 }
+// 用途：回填当前服务项表单，并恢复同一服务项版本的人员草稿。
+// 参数：item 为当前选择的服务项快照。
+// 返回值：无；将当前表单更新为该服务项的计划值。
 function fillOperationForm(item) {
   // 切换服务项时必须清掉仅属于上一项的草稿字段：报告文件、偏离实例与纠正说明。
   // 否则在 A 选择材料后切到 B 再提交，会把 A 的文件挂到 B 上（服务端无法识别内容归属）。
@@ -2936,32 +2973,64 @@ function fieldQueueOwner() {
   return tenantID && userID ? `${tenantID}:${userID}` : ''
 }
 
+// 用途：读取当前账号的离线作业和数量，供签到状态与完成门禁使用。
+// 参数：无，归属取自当前登录会话。
+// 返回值：无；读取失败保留已知队列，避免把未同步误报为已清空。
 async function refreshFieldQueueCount() {
-  try { pendingFieldSyncCount.value = await countFieldOperations(fieldQueueOwner()) } catch { pendingFieldSyncCount.value = 0 }
+  const ownerKey = fieldQueueOwner()
+  try {
+    const operations = await listFieldOperations(ownerKey)
+    if (ownerKey !== fieldQueueOwner()) return
+    pendingFieldOperations.value = operations
+    pendingFieldSyncCount.value = operations.length
+    fieldQueueError.value = ''
+  } catch (error) {
+    if (ownerKey === fieldQueueOwner()) fieldQueueError.value = formatUserError(error, { fallback: '无法读取本机现场作业队列，请检查浏览器存储权限后重试' })
+  }
 }
 
+// 用途：先保存现场证据，再核验本次作业是否真正被服务端确认。
+// 参数：operation 为带稳定编号、原始采集时间和业务载荷的现场作业。
+// 返回值：synced 表示本项已确认，pending 表示仍待同步；明确的签到输入拒绝抛出原因。
 async function persistAndSyncFieldOperation(operation) {
   const ownerKey = fieldQueueOwner()
   if (!ownerKey) throw new Error('当前登录身份不可用，无法安全保存离线作业')
+  if (operation.ownerKey && operation.ownerKey !== ownerKey) throw new Error('离线作业归属与当前账号不一致')
   await saveFieldOperation({ ...operation, ownerKey, createdAt: operation.createdAt || new Date().toISOString() })
   await refreshFieldQueueCount()
+  if (ownerKey !== fieldQueueOwner()) throw new Error('登录账号已变化，原账号的现场作业已保存，需切回原账号同步')
   if (!navigator.onLine) {
     showToast('当前离线，现场作业已安全保存；联网后将自动补传。', 'warning')
-    return false
+    return { status: 'pending', message: '当前离线，签到已保存在本机；联网同步确认后才算签到成功。' }
   }
+  let syncResult
   try {
-    await flushFieldOperations(true)
+    syncResult = await flushFieldOperations(true)
   } catch (error) {
     // 本地队列已落盘（client_operation_id 幂等）：同步阶段异常不得说成“操作未完成”，
     // 也不得让用户以为记录丢失而重复录入；联网或手动“立即重试”都会继续补传。
     showToast(`现场作业已安全保存到本地队列，但自动同步未完成：${formatUserError(error, { fallback: '请稍后点击立即重试' })}`, 'warning')
   }
-  return true
+  const outcome = syncResult?.outcomes?.find(current => current.operation.id === operation.id)
+  if (outcome?.status === 'synced') return { status: 'synced' }
+  const remaining = (await listFieldOperations(ownerKey)).find(current => current.id === operation.id)
+  const rejected = outcome?.status === 'failed' ? outcome.operation : remaining
+  if (rejected?.kind === 'check-in' && rejected.lastErrorStatus === 422 && !rejected.resultUncertain && !remaining?.resultUncertain) {
+    // 本次输入明确未受理：保留表单让用户补正，避免无效签到永久卡住离线队列。
+    const removed = await removeRejectedFieldOperation(rejected.id)
+    await refreshFieldQueueCount()
+    if (removed) throw Object.assign(new Error(rejected.lastError || '签到信息未通过校验，请修正后重新签到'), { status: 422 })
+  }
+  if (!remaining) throw new Error('尚未取得本次签到的确认回执，请刷新核对服务端记录后继续')
+  return { status: 'pending', message: remaining.lastError || '签到已保存在本机，尚未确认成功；请重试同步。' }
 }
 
 // holder.current 始终指向已经带上最新上传回执的那份操作对象：
 // 失败时调用方必须用它回写，不能用循环里取到的旧快照，否则会覆盖回执，
 // 导致重试重新上传、同一 client_operation_id 对应不同载荷而被服务端拒绝。
+// 用途：提交单项现场证据，上传回执成功后立即保留，签到还需核对业务回执。
+// 参数：operation 为队列作业，holder.current 保存最新文件回执以供失败重试。
+// 返回值：服务端业务回执；归属、上传或提交失败时抛出错误且不伪造确认。
 async function submitStoredFieldOperation(operation, holder = { current: operation }) {
   if (!operation.ownerKey || operation.ownerKey !== fieldQueueOwner()) throw new Error('离线作业归属与当前账号不一致')
   let current = operation
@@ -2972,19 +3041,31 @@ async function submitStoredFieldOperation(operation, holder = { current: operati
     holder.current = current
     await saveFieldOperation(current)
   }
+  if (current.ownerKey !== fieldQueueOwner()) throw new Error('登录账号已变化，请切回原账号同步现场作业')
   const payload = { ...current.payload, client_operation_id: current.id, captured_at: current.capturedAt }
-  if (current.kind === 'check-in') return checkInField(current.itemID, payload)
+  if (current.kind === 'check-in') {
+    const result = await checkInField(current.itemID, payload)
+    if (result?.status !== 'CHECKED_IN') throw new Error('服务端未返回签到确认，请刷新核对后重试同步')
+    if (current.ownerKey === fieldQueueOwner()) fieldCheckInState.value = { itemID: current.itemID, ownerKey: current.ownerKey,
+      phase: 'confirmed', message: '签到成功，服务端已确认。',
+      position: { coords: { latitude: payload.latitude, longitude: payload.longitude, accuracy: payload.accuracy_meters }, timestamp: Date.parse(current.capturedAt) } }
+    return result
+  }
   if (current.kind === 'record') return submitFieldRecord(current.itemID, { ...payload, evidence_files: current.artifact ? [current.artifact] : [] })
   if (current.kind === 'signature') return captureFieldSignature(current.itemID, { ...payload, signature_file: current.artifact })
   throw new Error('未知的现场离线作业类型')
 }
 
+// 用途：按当前账号逐条补传现场证据，区分失败项和已确认项。
+// 参数：announce 为 true 时展示同步结果。
+// 返回值：本轮每项作业的真实同步结果；忙碌或离线时无结果，队列读写异常抛出。
 async function flushFieldOperations(announce = false) {
   const ownerKey = fieldQueueOwner()
   if (fieldSyncing.value || !navigator.onLine || !ownerKey) return
   fieldSyncing.value = true
   let synced = 0
   let failed = 0
+  const outcomes = []
   try {
     const result = await processFieldQueue({
       operations: await listFieldOperations(ownerKey),
@@ -2992,6 +3073,7 @@ async function flushFieldOperations(announce = false) {
       remove: removeFieldOperation,
       save: saveFieldOperation,
       formatError: (error) => formatUserError(error, { fallback: '同步失败' }),
+      onResult: outcome => outcomes.push(outcome),
     })
     synced = result.synced
     failed = result.failed
@@ -3006,15 +3088,67 @@ async function flushFieldOperations(announce = false) {
     if (announce) showToast(`已同步 ${synced} 条现场作业`)
     await refreshAfterWrite()
   }
+  return { outcomes }
 }
 
-function currentPosition() {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) { reject(new Error('当前设备不支持定位')); return }
-    navigator.geolocation.getCurrentPosition(resolve, () => reject(new Error('无法获取定位，请检查浏览器定位权限')), {
-      enableHighAccuracy: true, timeout: 15000, maximumAge: 30000,
-    })
-  })
+// 用途：为手机与电脑浏览器采集本次新位置，避免缓存和粗定位直接签到。
+// 参数：signal 用于取消当前定位，onProgress 接收最佳位置以显示精度。
+// 返回值：有效设备位置的 Promise；失败时保留可操作的中文原因。
+function currentPosition(signal, onProgress) {
+  return acquireFieldPosition({ signal, onProgress })
+}
+
+// 用途：绑定当前服务项完成定位和签到，重试时复用尚未确认的原作业。
+// 参数：item 为本次服务项，form 为该服务项偏离说明表单。
+// 返回值：无；仅确认后清空说明，失败时保留输入并抛出原因。
+async function runFieldCheckIn(item, form) {
+  const ownerKey = fieldQueueOwner(), section = activeSection.value, version = item.version
+  const isCurrent = () => ownerKey === fieldQueueOwner() && activeSection.value === section
+    && selectedServiceItem.value?.id === item.id && selectedServiceItem.value?.version === version
+    && selectedServiceItem.value?.status === '实施中' && canExecuteField.value
+  if (!ownerKey || !isCurrent()) throw new Error('当前服务项或权限已变化，请重新选择后签到')
+  const controller = new AbortController()
+  fieldLocationController = controller
+  let position
+  try {
+    let operation = (await listFieldOperations(ownerKey)).find(current => current.itemID === item.id && current.kind === 'check-in')
+    if (operation?.lastErrorStatus === 422 && !operation.resultUncertain) {
+      const removed = await removeRejectedFieldOperation(operation.id)
+      await refreshFieldQueueCount()
+      if (removed) operation = null
+      else {
+        operation = (await listFieldOperations(ownerKey)).find(current => current.id === operation.id)
+        if (!operation) throw new Error('签到队列状态已变化，请刷新核对服务端记录后继续')
+      }
+    }
+    if (!isCurrent()) throw new Error('操作对象已变化，请重新选择后签到')
+    if (!operation) {
+      fieldCheckInState.value = { itemID: item.id, ownerKey, phase: 'locating', message: '正在获取精确位置，最多等待 20 秒，请保持页面打开。' }
+      position = await currentPosition(controller.signal, current => {
+        if (isCurrent()) fieldCheckInState.value = { itemID: item.id, ownerKey, phase: 'locating', position: current,
+          message: `当前定位误差约 ${Math.ceil(current.coords.accuracy)} 米，正在继续提高精度…` }
+      })
+      if (!isCurrent() || controller.signal.aborted) throw new Error('定位期间操作对象已变化，请重新选择后签到')
+      operation = { id: newFieldOperationID('checkin'), kind: 'check-in', itemID: item.id, capturedAt: new Date(position.timestamp).toISOString(),
+        payload: { latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy_meters: position.coords.accuracy,
+          deviation_reason: form.checkInDeviationReason, expected_version: 0 } }
+    } else position = { coords: { latitude: operation.payload.latitude, longitude: operation.payload.longitude, accuracy: operation.payload.accuracy_meters }, timestamp: Date.parse(operation.capturedAt) }
+    fieldCheckInState.value = { itemID: item.id, ownerKey, phase: 'submitting', position, message: '正在提交签到，等待服务端确认…' }
+    const result = await persistAndSyncFieldOperation(operation)
+    // 同步成功会刷新服务项版本；返回后只核对操作身份，不能把正常版本更新误判为失败。
+    if (ownerKey !== fieldQueueOwner() || activeSection.value !== section || selectedServiceItem.value?.id !== item.id) {
+      if (fieldCheckInState.value?.itemID === item.id && fieldCheckInState.value.ownerKey === ownerKey) fieldCheckInState.value = null
+      return
+    }
+    fieldCheckInState.value = { itemID: item.id, ownerKey, position,
+      phase: result.status === 'synced' ? 'confirmed' : 'pending', message: result.status === 'synced' ? '签到成功，服务端已确认。' : result.message }
+    if (result.status === 'synced') form.checkInDeviationReason = ''
+  } catch (error) {
+    if (isCurrent()) fieldCheckInState.value = { itemID: item.id, ownerKey, phase: 'error', position,
+      message: formatUserError(error, { fallback: '签到未完成，请检查定位后重试' }) }
+    else if (fieldCheckInState.value?.itemID === item.id && fieldCheckInState.value.ownerKey === ownerKey) fieldCheckInState.value = null
+    throw error
+  } finally { if (fieldLocationController === controller) fieldLocationController = null }
 }
 
 // 用途：固定原因输入前的服务项、选择范围与当前会话，防止等待期间串写。
@@ -3170,13 +3304,7 @@ async function runOperation(kind) {
       await startFieldExecution(item.id, { expected_version: Number(item.version) || 0 })
       showToast('已进入实施中，可以提交现场记录')
     } else if (kind === 'field-check-in') {
-      const position = await currentPosition()
-      const operation = {
-        id: newFieldOperationID('checkin'), kind: 'check-in', itemID: item.id, capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
-        payload: { latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy_meters: position.coords.accuracy, deviation_reason: form.checkInDeviationReason, expected_version: 0 },
-      }
-      await persistAndSyncFieldOperation(operation)
-      form.checkInDeviationReason = ''
+      await runFieldCheckIn(item, form)
     } else if (kind === 'field') {
       if (!String(form.rawData || '').trim() || !String(form.environment || '').trim()) { showToast('请填写现场原始数据与环境条件', 'warning'); return }
 	  if (!(form.fieldEvidenceFile instanceof File)) { showToast('请上传至少一份现场证据', 'warning'); return }
@@ -3406,18 +3534,55 @@ async function revokeDeliveryPhase(kind) {
   } catch (error) { showToast(formatUserError(error, { fallback: '撤销失败，请刷新后重试' }), 'error') } finally { saving.value = false }
 }
 
-// 用途：为符合当前状态的服务项提交现场回退或报告返工申请。
-// 参数：kind 为现场回退或报告返工的业务类型。
-// 返回值：无；取消不写入，失败以提示反馈。
-async function submitRollbackRequest(kind) {
-  const eligible = () => canRequestRollback.value && (kind === 'FIELD_TO_PREPARATION'
-    ? selectedServiceItem.value?.status === '实施中'
-    : kind === 'REPORT_TO_FIELD' && selectedServiceItem.value?.status === '现场实施完成'
-      && ['RECTIFYING', 'COMPILING', 'REVIEWED'].includes(selectedServiceItem.value?.report_status))
+// 用途：记录退回原因，将当前实施中的服务项直接退回实施准备。
+// 参数：无，服务项、版本与操作权限取自当前页面上下文。
+// 返回值：无；操作完成后更新工作区，失败或尚有本机作业时提示。
+async function returnSelectedFieldToPreparation() {
+  const eligible = () => activeSection.value === 'implementation' && canRequestRollback.value
+    && selectedServiceItem.value?.status === '实施中' && !fieldSyncing.value
   if (saving.value || promptDialog.value || !eligible()) return
   const context = captureReasonContext([selectedServiceItem.value])
   const item = context.items[0]
-  const label = kind === 'FIELD_TO_PREPARATION' ? '申请回退至实施准备' : '申请报告返工'
+  const owner = fieldQueueOwner()
+  const reason = await askOperationReason({
+    title: '退回实施准备', confirmText: '退回实施准备', label: '退回原因',
+    description: '确认后立即退回。已经保存的现场证据与设备预约会保留。',
+  }, context, eligible)
+  if (reason === null) return
+  saving.value = true
+  try {
+    await refreshFieldQueueCount()
+    if (!reasonContextCurrent(context) || !eligible()) return
+    if (fieldQueueError.value || pendingFieldOperations.value.some(operation => operation.itemID === item.id)) {
+      showToast(fieldQueueError.value || '该服务项还有现场作业待同步，请同步后退回。', 'warning')
+      return
+    }
+    await returnFieldToPreparation(item.id, { reason, expected_version: Number(item.version) })
+    showToast('已退回实施准备')
+    await refreshAfterWrite()
+    if (owner === fieldQueueOwner() && activeSection.value === context.section
+      && navigation.value?.sections?.includes('preparation')
+      && preparationItems.value.some(row => row.id === item.id)) {
+      navigate('preparation')
+    }
+  } catch (error) {
+    showToast(formatUserError(error, { fallback: '退回实施准备失败，请刷新后核对。' }), 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
+// 用途：为符合当前状态的服务项提交报告返工申请。
+// 参数：kind 为报告返工的业务类型。
+// 返回值：无；取消不写入，失败以提示反馈。
+async function submitRollbackRequest(kind) {
+  const eligible = () => canRequestRollback.value && kind === 'REPORT_TO_FIELD'
+    && selectedServiceItem.value?.status === '现场实施完成'
+    && ['RECTIFYING', 'COMPILING', 'REVIEWED'].includes(selectedServiceItem.value?.report_status)
+  if (saving.value || promptDialog.value || !eligible()) return
+  const context = captureReasonContext([selectedServiceItem.value])
+  const item = context.items[0]
+  const label = '申请报告返工'
   const reason = await askOperationReason({
     title: label, confirmText: label, label: '申请原因',
   }, context, eligible)
@@ -3604,6 +3769,11 @@ function retryEquipmentPanel() { equipmentPanel.value = createEquipmentPanel() }
 onMounted(loadWorkspace)
 watch(() => fieldQueueOwner(), (ownerKey) => {
   pendingFieldSyncCount.value = 0
+  pendingFieldOperations.value = []
+  fieldQueueError.value = ''
+  fieldCheckInState.value = null
+  fieldEvidenceSnapshot.value = null
+  fieldLocationController?.abort()
   if (ownerKey && session.value?.permissions?.includes('project.read')) {
     refreshFieldQueueCount(); flushFieldOperations(false)
   }
@@ -3656,10 +3826,14 @@ watch([activeSection, activeNodeItems, loading, sectionExtrasLoading, workspaceR
 watch(selectedServiceItem, (item) => {
   if (activeSection.value === 'preparation') void loadEquipmentReservations(item)
 })
+watch([() => selectedServiceItem.value?.id, activeSection, canExecuteField], () => {
+  fieldLocationController?.abort()
+})
 watch(canExecutionAssign, (allowed) => {
   if (allowed && ['allocation', 'inbox', 'assignments'].includes(activeSection.value)) loadPersonnel()
 })
 onBeforeUnmount(() => {
+  fieldLocationController?.abort()
   window.clearTimeout(toastTimer)
   // 合同搜索防抖计时器随组件销毁一起取消，避免卸载后再发请求。
   if (approvedContractSearchTimer) window.clearTimeout(approvedContractSearchTimer)
@@ -3833,7 +4007,7 @@ onBeforeUnmount(() => {
           </section>
           <section class="pm-table-panel pm-panel-inflight">
             <header><div><p class="pm-panel-kicker">交付脉搏</p><h2>在途项目 · 实时动态</h2></div></header>
-            <div class="pm-table-scroll"><table class="pm-table"><thead><tr><th scope="col">项目名称</th><th scope="col">客户</th><th scope="col">服务项</th><th scope="col">团队 / 项目经理</th><th scope="col">进度</th><th scope="col">计划完成</th><th scope="col"></th></tr></thead><tbody><tr v-for="project in inFlightProjects.slice(0, 8)" :key="project.id" :class="{ risk: project.risk }"><td><button class="pm-project-link" :title="`项目编号：${project.id}`" :aria-label="`${project.name || '未命名项目'}，项目编号：${project.id}`" @click="openProject(project)"><b>{{ project.name || '未命名项目' }}</b></button></td><td>{{ project.customer }}</td><td>{{ project.services }} 项</td><td><b>团队负责人：{{ projectAssignmentPeople(project.id).teamLeads }}</b><span class="pm-cell-sub">项目经理：{{ projectAssignmentPeople(project.id).projectManagers }}</span></td><td><ProgressCell :percent="project.progress" /></td><td :class="{ 'pm-text-danger': project.due.includes('超期') }">{{ project.due }}</td><td><button class="pm-link" @click="openProject(project)">详情</button></td></tr><tr v-if="!inFlightProjects.length"><td colspan="7" class="pm-empty-mini">暂无在途项目</td></tr></tbody></table></div>
+            <div class="pm-table-scroll"><table class="pm-table"><thead><tr><th scope="col">项目名称</th><th scope="col">客户</th><th scope="col">服务项</th><th scope="col">团队 / 项目经理</th><th scope="col">进度</th><th scope="col">计划完成</th><th scope="col"></th></tr></thead><tbody><tr v-for="project in inFlightProjects.slice(0, 8)" :key="project.id" :class="{ risk: project.risk }"><td><button class="pm-project-link" :title="`${project.name || '未命名项目'}，项目编号：${project.id}`" :aria-label="`${project.name || '未命名项目'}，项目编号：${project.id}`" @click="openProject(project)"><b class="ui-record-name">{{ project.name || '未命名项目' }}</b></button></td><td><span class="ui-record-name" :title="project.customer">{{ project.customer }}</span></td><td>{{ project.services }} 项</td><td><b>团队负责人：{{ projectAssignmentPeople(project.id).teamLeads }}</b><span class="pm-cell-sub">项目经理：{{ projectAssignmentPeople(project.id).projectManagers }}</span></td><td><ProgressCell :percent="project.progress" /></td><td :class="{ 'pm-text-danger': project.due.includes('超期') }">{{ project.due }}</td><td><button class="pm-link" @click="openProject(project)">详情</button></td></tr><tr v-if="!inFlightProjects.length"><td colspan="7" class="pm-empty-mini">暂无在途项目</td></tr></tbody></table></div>
             <footer v-if="inFlightProjects.length" class="pm-table-footer"><span>显示前 {{ Math.min(inFlightProjects.length, 8) }} 条</span><span>完整列表请前往实时监控</span></footer>
           </section>
         </template>
@@ -3921,7 +4095,7 @@ onBeforeUnmount(() => {
           <p v-if="reportStageListError" class="pm-inline-alert danger" role="alert">{{ reportStageListError }}</p>
           <section class="pm-table-panel">
             <div class="pm-table-scroll"><table class="pm-table pm-responsive-list"><thead><tr><th scope="col"></th><th scope="col">项目 / 客户</th><th scope="col">合同编号</th><th scope="col">服务项</th><th scope="col">检测类别</th><th scope="col">团队 / 项目经理</th><th scope="col">状态</th><th scope="col">交付进度</th><th scope="col">计划完成</th><th scope="col"></th></tr></thead><tbody>
-              <tr v-for="project in pagedProjects" :key="project.id" :class="{ selected: selectedRows.includes(project.id), risk: project.risk }"><td class="pm-card-select" data-label="选择"><input type="checkbox" :checked="selectedRows.includes(project.id)" :aria-label="`选择 ${project.id}`" @change="toggleRow(project.id)" /></td><td class="pm-card-title" data-label="项目 / 客户"><button class="pm-project-link" @click="openProject(project)"><b>{{ project.id }}</b><span>{{ project.customer }}</span></button></td><td class="mono" data-label="合同编号">{{ project.contract }}</td><td data-label="服务项">{{ project.services }}</td><td data-label="检测类别">{{ project.category }}</td><td data-label="团队 / 项目经理"><b>团队负责人：{{ projectAssignmentPeople(project.id).teamLeads }}</b><span class="pm-cell-sub">项目经理：{{ projectAssignmentPeople(project.id).projectManagers }}</span></td><td data-label="状态"><span class="pm-badge-stack"><span class="pm-badge" :class="statusTone(project.status)">{{ project.status }}</span><span v-if="projectReportStageLabel(project)" class="pm-badge" :class="statusTone(project.report_stage)">报告编制 · {{ projectReportStageLabel(project) }}</span></span></td><td data-label="交付进度"><ProgressCell :percent="project.progress" /></td><td data-label="计划完成" :class="{ 'pm-text-danger': project.due.includes('超期') }">{{ project.due }}</td><td class="pm-card-action" data-label="操作"><button class="pm-link" @click="openProject(project)">详情</button></td></tr>
+              <tr v-for="project in pagedProjects" :key="project.id" :class="{ selected: selectedRows.includes(project.id), risk: project.risk }"><td class="pm-card-select" data-label="选择"><input type="checkbox" :checked="selectedRows.includes(project.id)" :aria-label="`选择 ${project.id}`" @change="toggleRow(project.id)" /></td><td class="pm-card-title" data-label="项目 / 客户"><button class="pm-project-link" @click="openProject(project)"><b>{{ project.id }}</b><span class="ui-record-name" :title="project.customer">{{ project.customer }}</span></button></td><td class="mono" data-label="合同编号">{{ project.contract }}</td><td data-label="服务项">{{ project.services }}</td><td data-label="检测类别">{{ project.category }}</td><td data-label="团队 / 项目经理"><b>团队负责人：{{ projectAssignmentPeople(project.id).teamLeads }}</b><span class="pm-cell-sub">项目经理：{{ projectAssignmentPeople(project.id).projectManagers }}</span></td><td data-label="状态"><span class="pm-badge-stack"><span class="pm-badge" :class="statusTone(project.status)">{{ project.status }}</span><span v-if="projectReportStageLabel(project)" class="pm-badge" :class="statusTone(project.report_stage)">报告编制 · {{ projectReportStageLabel(project) }}</span></span></td><td data-label="交付进度"><ProgressCell :percent="project.progress" /></td><td data-label="计划完成" :class="{ 'pm-text-danger': project.due.includes('超期') }">{{ project.due }}</td><td class="pm-card-action" data-label="操作"><button class="pm-link" @click="openProject(project)">详情</button></td></tr>
               <tr v-if="!pagedProjects.length"><td colspan="10">
                 <ListState
                   :loading="reportStageListLoading"
@@ -4069,7 +4243,7 @@ onBeforeUnmount(() => {
             <header class="pm-monitor-head"><div><p class="pm-panel-kicker danger">时限预警</p><h2>SLA 超期与临近超期服务项</h2></div><div class="pm-panel-actions"><span>综合计划完成时间与流程时限生成提醒</span><button type="button" class="pm-button ghost" :disabled="slaOverdueLoading" @click="refreshSlaDetails">{{ slaOverdueLoading ? '同步中…' : '立即刷新' }}</button></div></header>
             <ListState v-if="slaOverdueLoading || slaOverduePending || slaOverdueError" :loading="slaOverdueLoading || slaOverduePending" :error="slaOverdueError" error-title="SLA 超期明细不可用" loading-title="正在读取 SLA 超期明细…" retry-text="重试读取" compact @retry="refreshSlaDetails" />
             <div v-else class="pm-table-scroll"><table class="pm-table"><thead><tr><th scope="col">服务项</th><th scope="col">所属项目</th><th scope="col">场所 / 类别</th><th scope="col">状态</th><th scope="col">口径</th><th scope="col">判定依据</th><th scope="col">时限</th></tr></thead><tbody>
-              <tr v-for="item in slaOverdueItems" :key="`${item.kind}-${item.id}`"><td class="mono"><b>{{ item.id }}</b></td><td><button class="pm-project-link pm-project-link-stacked" @click="openProject({ id: item.project_id })"><b>{{ item.project_name || item.project_id }}</b><span v-if="item.project_name" class="pm-cell-sub">{{ item.project_id }}</span></button></td><td>{{ item.site }}<span class="pm-cell-sub">{{ item.category }}</span></td><td><span class="pm-badge" :class="statusTone(item.status)">{{ item.status }}</span></td><td><span class="pm-badge" :class="item.kind === 'STATUS_DEADLINE_APPROACHING' ? '关注' : '风险'">{{ slaKindLabel[item.kind] || '计划完成超期' }}</span></td><td>{{ item.rule_name ? `${item.rule_name}（${item.rule_status} · ${item.deadline_hours}h）` : (item.planned_end ? `计划完成 ${formatBusinessDateTime(item.planned_end)}` : '—') }}</td><td :class="{ 'pm-text-danger': item.kind !== 'STATUS_DEADLINE_APPROACHING' }">{{ slaDueLabel(item) }}</td></tr>
+              <tr v-for="item in slaOverdueItems" :key="`${item.kind}-${item.id}`"><td class="mono"><b>{{ item.id }}</b></td><td><button class="pm-project-link pm-project-link-stacked" @click="openProject({ id: item.project_id })"><b class="ui-record-name" :title="item.project_name || item.project_id">{{ item.project_name || item.project_id }}</b><span v-if="item.project_name" class="pm-cell-sub">{{ item.project_id }}</span></button></td><td>{{ item.site }}<span class="pm-cell-sub">{{ item.category }}</span></td><td><span class="pm-badge" :class="statusTone(item.status)">{{ item.status }}</span></td><td><span class="pm-badge" :class="item.kind === 'STATUS_DEADLINE_APPROACHING' ? '关注' : '风险'">{{ slaKindLabel[item.kind] || '计划完成超期' }}</span></td><td>{{ item.rule_name ? `${item.rule_name}（${item.rule_status} · ${item.deadline_hours}h）` : (item.planned_end ? `计划完成 ${formatBusinessDateTime(item.planned_end)}` : '—') }}</td><td :class="{ 'pm-text-danger': item.kind !== 'STATUS_DEADLINE_APPROACHING' }">{{ slaDueLabel(item) }}</td></tr>
               <tr v-if="!slaOverdueItems.length"><td colspan="7" class="pm-empty-mini">暂无超期或临近超期的服务项</td></tr>
             </tbody></table></div>
           </section>
@@ -4079,7 +4253,7 @@ onBeforeUnmount(() => {
             </header>
             <FilterBar variant="flat" @reset="resetMonitoringFilters"><label><ConsoleIcon name="search" /><input v-model="keyword" placeholder="搜索项目 / 客户 / 团队"  maxlength="100"/></label><select v-model="teamFilter" class="pm-filter-select" aria-label="按团队筛选"><option value="">团队：全部</option><option v-for="option in teamOptions" :key="option" :value="option">{{ option }}</option></select><select v-model="monitorCategory" class="pm-filter-select" aria-label="按检测类别筛选"><option value="">服务类别：全部</option><option v-for="option in categoryOptions" :key="option" :value="option">{{ option }}</option></select><select v-model="monitorProjectManager" class="pm-filter-select" aria-label="按项目经理筛选"><option value="">项目经理：全部</option><option v-for="option in projectManagerOptions" :key="option.id" :value="option.id">{{ option.name }}</option></select><label class="pm-filter-check"><input v-model="monitorSLAOnly" type="checkbox" /> SLA 预警</label><label class="pm-filter-check"><input v-model="monitorConflictOnly" type="checkbox" /> 资源冲突</label><label class="pm-filter-date">计划完成从 <input v-model="monitorDueFrom" type="date" /></label><label class="pm-filter-date">至 <input v-model="monitorDueTo" type="date" /></label></FilterBar>
             <div class="pm-table-scroll"><table class="pm-table pm-monitor-table"><thead><tr><th scope="col">项目 / 客户</th><th scope="col">当前 / 下一里程碑</th><th scope="col">服务项 / 资源</th><th scope="col">项目状态 / 进度</th><th scope="col">SLA / 冲突</th><th scope="col">最近动态</th><th scope="col"></th></tr></thead><tbody>
-              <tr v-for="row in monitoringRows" :key="row.project.id" :class="{ risk: row.project.risk || row.sla_items?.length || row.resources?.conflict_items }"><td class="pm-monitor-sticky-col"><button class="pm-project-link" @click="openProject(row.project)"><b>{{ row.project.id }}</b></button><span class="pm-cell-sub">{{ row.project.customer }}</span><span class="pm-cell-sub">{{ row.project.team || '未分配团队' }}</span></td><td><b>{{ row.milestone.current }}</b><span class="pm-cell-sub">下一节点：{{ row.milestone.next || '—' }}</span><div class="pm-inline-progress"><i :style="{ width: `${Math.round((row.milestone.done / row.milestone.total) * 100)}%` }"></i></div></td><td aria-label="服务项状态与资源"><span>{{ row.project.services }} 项</span><span class="pm-cell-sub">{{ monitoringServiceSummary(row) }}</span><span class="pm-cell-sub"><b class="pm-inline-label">资源：</b>{{ monitoringResourceSummary(row) }}<template v-if="row.resources?.conflict_items"><span class="pm-cell-warning"> · {{ row.resources.conflict_items }} 项冲突</span></template></span></td><td><span class="pm-badge-stack"><span class="pm-badge" :class="statusTone(row.project.status)">{{ row.project.status }}</span><span v-if="projectReportStageLabel(row.project)" class="pm-badge" :class="statusTone(row.project.report_stage)">报告编制 · {{ projectReportStageLabel(row.project) }}</span></span><span class="pm-cell-sub">{{ monitoredStatusByProject(row.project) }}</span><ProgressCell :percent="row.project.progress" /></td><td><span class="pm-badge" :class="row.sla_items?.length ? '风险' : 'normal'">{{ monitoringSlaLabel(row) }}</span><span class="pm-cell-sub" :class="{ 'pm-text-danger': row.sla_items?.some((item) => item.kind === 'PLAN_END_OVERDUE') }">计划完成：{{ row.planned_end ? formatBusinessDate(row.planned_end) : '待排期' }}</span></td><td><template v-if="row.latest_event"><b>{{ eventLabel(row.latest_event) }}</b><span class="pm-cell-sub">{{ personLabel(row.latest_event.actor_user_id, '系统') }} · {{ formatDateTime(row.latest_event.created_at) }}</span></template><span v-else>—</span></td><td class="pm-col-actions"><button class="pm-link" @click="openMonitoringAction(row)">前往当前节点</button><button class="pm-link" @click="openProjectTimeline(row.project)">时间线</button></td></tr>
+              <tr v-for="row in monitoringRows" :key="row.project.id" :class="{ risk: row.project.risk || row.sla_items?.length || row.resources?.conflict_items }"><td class="pm-monitor-sticky-col"><button class="pm-project-link" @click="openProject(row.project)"><b>{{ row.project.id }}</b></button><span class="ui-record-name pm-cell-sub" :title="row.project.customer">{{ row.project.customer }}</span><span class="pm-cell-sub">{{ row.project.team || '未分配团队' }}</span></td><td><b>{{ row.milestone.current }}</b><span class="pm-cell-sub">下一节点：{{ row.milestone.next || '—' }}</span><div class="pm-inline-progress"><i :style="{ width: `${Math.round((row.milestone.done / row.milestone.total) * 100)}%` }"></i></div></td><td aria-label="服务项状态与资源"><span>{{ row.project.services }} 项</span><span class="pm-cell-sub">{{ monitoringServiceSummary(row) }}</span><span class="pm-cell-sub"><b class="pm-inline-label">资源：</b>{{ monitoringResourceSummary(row) }}<template v-if="row.resources?.conflict_items"><span class="pm-cell-warning"> · {{ row.resources.conflict_items }} 项冲突</span></template></span></td><td><span class="pm-badge-stack"><span class="pm-badge" :class="statusTone(row.project.status)">{{ row.project.status }}</span><span v-if="projectReportStageLabel(row.project)" class="pm-badge" :class="statusTone(row.project.report_stage)">报告编制 · {{ projectReportStageLabel(row.project) }}</span></span><span class="pm-cell-sub">{{ monitoredStatusByProject(row.project) }}</span><ProgressCell :percent="row.project.progress" /></td><td><span class="pm-badge" :class="row.sla_items?.length ? '风险' : 'normal'">{{ monitoringSlaLabel(row) }}</span><span class="pm-cell-sub" :class="{ 'pm-text-danger': row.sla_items?.some((item) => item.kind === 'PLAN_END_OVERDUE') }">计划完成：{{ row.planned_end ? formatBusinessDate(row.planned_end) : '待排期' }}</span></td><td><template v-if="row.latest_event"><b>{{ eventLabel(row.latest_event) }}</b><span class="pm-cell-sub">{{ personLabel(row.latest_event.actor_user_id, '系统') }} · {{ formatDateTime(row.latest_event.created_at) }}</span></template><span v-else>—</span></td><td class="pm-col-actions"><button class="pm-link" @click="openMonitoringAction(row)">前往当前节点</button><button class="pm-link" @click="openProjectTimeline(row.project)">时间线</button></td></tr>
               <tr v-if="!monitoringRows.length"><td colspan="7" class="pm-empty-mini">{{ monitoringLoading ? '正在同步监控快照…' : '暂无匹配的在途项目' }}</td></tr>
             </tbody></table></div>
             <!-- 总数只由分页条给出「第 N 页，共 M 条」：不再在页脚紧邻手写一行「共 N 个在途项目」。 -->
@@ -4101,15 +4275,20 @@ onBeforeUnmount(() => {
             <div class="pm-source-icon"><ConsoleIcon name="account" /></div>
             <div class="pm-source-content">
               <span>合同来源</span>
-              <h2>{{ decompositionProject.contract }} · {{ decompositionProject.customer }}</h2>
+              <h2 class="ui-record-name" :title="decompositionProjectName">{{ decompositionProjectName }}</h2>
+              <p class="ui-record-name" :title="decompositionSourceLabel">{{ decompositionSourceLabel }}</p>
               <p>合同版本 {{ decompositionProject.contract_version || '—' }} · 自动生成于 {{ formatDateTime(decompositionProject.created_at) }}</p>
             </div>
             <div class="pm-source-actions">
               <label v-if="decompositionProjects.length > 1" class="pm-decomposition-switcher">
                 <span class="pm-decomposition-switcher-label">当前拆解项目</span>
                 <span class="pm-decomposition-select-shell">
-                  <select v-model="selectedDecompositionProjectID" aria-label="选择当前拆解项目">
-                    <option v-for="project in decompositionProjects" :key="project.id" :value="project.id">{{ project.id }} · {{ project.name || project.customer }}</option>
+                  <select
+                    v-model="selectedDecompositionProjectID"
+                    aria-label="选择当前拆解项目"
+                    :title="decompositionProjectName"
+                  >
+                    <option v-for="project in decompositionProjects" :key="project.id" :value="project.id">{{ project.name?.trim() || '未提供项目名称' }} · {{ project.id }}</option>
                   </select>
                 </span>
               </label>
@@ -4117,8 +4296,45 @@ onBeforeUnmount(() => {
             </div>
           </section>
           <section v-if="!decompositionProject" class="pm-empty pm-decomposition-empty"><ConsoleIcon name="info" /><b>暂无待拆解合同</b><span>已审批合同生成待确认服务项后会显示在这里，无需手工创建拆解任务。</span></section>
-          <section v-else class="pm-decompose-grid"><article class="pm-panel pm-tree-panel"><header><div><p class="pm-panel-kicker">服务项树</p><h2>服务项树</h2></div><span>{{ currentDecompositionItems.length }} 项</span></header><button v-for="([batch, items], index) in decompositionBatches" :key="batch" type="button" :aria-pressed="activeDecompositionBatch === batch" :class="{ active: activeDecompositionBatch === batch }" @click="selectedDecompositionBatch = batch"><span>{{ String(index + 1).padStart(2, '0') }}</span><div><b>{{ batch }}</b><small>{{ items.length }} 个服务项</small></div></button><div class="pm-tree-note"><b>自动拆解校验</b><p>{{ currentDecompositionItems.filter((item) => item.test_mode === 'PENETRATION').length }} 项渗透测试需要专项计划；确认后的服务项进入资源分配。</p></div></article>
-            <article class="pm-table-panel"><div class="pm-table-scroll"><table class="pm-table"><thead><tr><th scope="col">纳入</th><th scope="col">服务项编号</th><th scope="col">场所 / 批次</th><th scope="col">检测类别</th><th scope="col">技术要求摘要</th><th scope="col">体系</th><th scope="col">特殊方法</th><th scope="col">状态</th></tr></thead><tbody><tr v-for="item in visibleDecompositionItems" :key="item.id"><td><input v-model="item.selected" type="checkbox" :aria-label="`纳入 ${item.id}`" /></td><td class="mono"><b>{{ item.id }}</b></td><td>{{ item.site }}<span class="pm-cell-sub">{{ item.batch }}</span></td><td>{{ item.category }}</td><td>{{ item.requirement }}</td><td>{{ item.system }}</td><td><span class="pm-badge" :class="item.special === '是' ? '待确认' : 'neutral'">{{ item.special }}</span></td><td><span class="pm-badge" :class="statusTone(item.status)">{{ item.status }}</span></td></tr></tbody></table></div></article>
+          <section v-else class="pm-decompose-grid">
+            <article class="pm-panel pm-tree-panel">
+              <header><div><p class="pm-panel-kicker">服务项树</p>
+                <h2 class="ui-record-name" :title="decompositionProjectName">{{ decompositionProjectName }}</h2>
+              </div><span>{{ currentDecompositionItems.length }} 项</span></header>
+              <button v-for="([batch, items], index) in decompositionBatches" :key="batch"
+                type="button" :aria-pressed="activeDecompositionBatch === batch"
+                :class="{ active: activeDecompositionBatch === batch }"
+                @click="selectedDecompositionBatch = batch">
+                <span>{{ String(index + 1).padStart(2, '0') }}</span>
+                <div><b class="ui-record-name">{{ [...new Set(items.map(item => item.system?.trim() || '未提供系统名称'))].join('、') }}</b>
+                  <small>{{ batch }} · {{ items.length }} 个服务项</small>
+                </div>
+              </button>
+              <div class="pm-tree-note"><b>自动拆解校验</b><p>{{ currentDecompositionItems.filter((item) => item.test_mode === 'PENETRATION').length }} 项渗透测试需要专项计划；确认后的服务项进入资源分配。</p></div>
+            </article>
+            <article class="pm-table-panel"><div class="pm-table-scroll"><table class="pm-table pm-decomposition-table">
+              <thead><tr><th scope="col">纳入</th><th scope="col">项目 / 系统名称</th>
+                <th scope="col">场所 / 批次</th><th scope="col">检测类别</th>
+                <th scope="col">技术要求摘要</th><th scope="col">特殊方法</th><th scope="col">状态</th>
+              </tr></thead>
+              <tbody><tr v-for="item in visibleDecompositionItems" :key="item.id">
+                <td><input v-model="item.selected" type="checkbox" :aria-label="`纳入 ${item.id}`" /></td>
+                <td>
+                  <b class="ui-record-name" :title="serviceItemLabel(item, decompositionProject)">
+                    {{ serviceItemLabel(item, decompositionProject) }}
+                  </b>
+                  <small class="pm-service-code mono">服务项编号：{{ item.id }}</small>
+                </td>
+                <td>
+                  <span class="ui-record-name" :title="item.site">{{ item.site }}</span>
+                  <span class="ui-record-name pm-cell-sub" :title="item.batch">{{ item.batch }}</span>
+                </td>
+                <td>{{ item.category }}</td>
+                <td><span class="ui-record-name" :title="item.requirement">{{ item.requirement }}</span></td>
+                <td><span class="pm-badge" :class="item.special === '是' ? '待确认' : 'neutral'">{{ item.special }}</span></td>
+                <td><span class="pm-badge" :class="statusTone(item.status)">{{ item.status }}</span></td>
+              </tr></tbody>
+            </table></div></article>
           </section>
         </template>
 
@@ -4136,18 +4352,38 @@ onBeforeUnmount(() => {
           <section class="pm-kanban"><article v-for="column in implementationKanbanColumns" :key="column.key"><header><div><i :class="column.color"></i><b>{{ column.key }}</b></div><span>{{ column.count }}</span></header><div class="pm-kanban-body"><button v-for="card in column.cards" :key="card.id" class="pm-kanban-card" :class="[column.color, { risk: card.risk }]" @click="openProject(card)"><b>{{ card.id }}</b><h3>{{ card.customer }}</h3><span class="pm-badge-stack"><span class="pm-badge" :class="statusTone(card.status)">{{ card.status }}</span><span v-if="projectReportStageLabel(card)" class="pm-badge" :class="statusTone(card.report_stage)">报告编制 · {{ projectReportStageLabel(card) }}</span></span><div class="pm-inline-progress"><i :style="{ width: `${card.progress}%` }"></i></div><footer><span>{{ card.progress }}%</span><time>{{ card.due || '待排期' }}</time></footer></button><div v-if="!column.cards.length" class="pm-empty-mini">暂无当前节点项目</div></div></article></section>
           <section class="pm-panel pm-operation-panel">
             <header><div><p class="pm-panel-kicker">现场实施</p><h2>现场测评与记录</h2></div><div class="pm-field-sync"><span class="pm-badge" :class="pendingFieldSyncCount ? '关注' : 'normal'">待同步 {{ pendingFieldSyncCount }}</span><button v-if="pendingFieldSyncCount" type="button" class="pm-link" :disabled="fieldSyncing" @click="flushFieldOperations(true)">{{ fieldSyncing ? '同步中…' : '立即重试' }}</button></div></header>
-            <ServiceItemPicker :items="implementationItems" :selected-ids="selectedServiceItem ? [selectedServiceItem.id] : []" empty-text="暂无处于现场实施节点的服务项" @select="selectServiceItem" />
+            <ServiceItemPicker :items="implementationItems" :projects="projects" :selected-ids="selectedServiceItem ? [selectedServiceItem.id] : []" empty-text="暂无处于现场实施节点的服务项" @select="selectServiceItem" />
+            <button
+              v-if="selectedServiceItem?.status === '实施中' && canRequestRollback"
+              type="button"
+              class="pm-button"
+              :disabled="saving || fieldSyncing"
+              @click="returnSelectedFieldToPreparation"
+            >退回实施准备</button>
             <PenetrationWorkPackageCard v-if="selectedServiceItem && isEmbeddedPenetrationItem(selectedServiceItem)" :item="selectedServiceItem" :session="session" :engineer-options="penetrationEngineerOptions" @updated="updatePenetrationPackage" @notify="notifyFromPenetration" />
             <button v-if="selectedServiceItem && selectedServiceItem.status === '实施准备中' && canExecuteField" class="pm-button primary" :disabled="saving" @click="runOperation('field-start')">进入实施中</button>
             <div v-if="selectedServiceItem && selectedServiceItem.status === '实施中' && canExecuteField" class="pm-field-workflow">
-              <section class="pm-field-step"><header><span>01</span><div><b>GPS 现场签到</b><small>记录设备定位、精度与采集时间；离线时安全排队。</small></div></header><label><span>偏离说明（定位与现场不一致时填写）</span><input v-model.trim="operationForm.checkInDeviationReason" placeholder="例如 客户临时安排在同园区备用机房"  maxlength="1000"/></label><button class="pm-button primary" :disabled="saving" @click="runOperation('field-check-in')">获取定位并签到</button></section>
-              <section class="pm-field-step"><header><span>02</span><div><b>填写现场记录</b><small>原始数据、环境条件与文件回执绑定同一采集时间。</small></div></header><div class="pm-form pm-operation-form"><label><span>现场原始数据 <em>*</em></span><textarea v-model.trim="operationForm.rawData" rows="3" placeholder="记录现场实测数据与依据" maxlength="2000"></textarea></label><label><span>环境条件 <em>*</em></span><textarea v-model.trim="operationForm.environment" rows="3" placeholder="记录现场环境条件" maxlength="500"></textarea></label><label><span>现场证据 <em>*</em></span><input type="file" accept="application/pdf,image/png,image/jpeg" @change="operationForm.fieldEvidenceFile = $event.target.files?.[0] || null" /><small>文件通过统一文件网关上传、校验并以 SHA-256 回执存证。</small></label><button class="pm-button primary" :disabled="saving" @click="runOperation('field')">保存现场记录</button></div></section>
-              <section class="pm-field-step"><header><span>03</span><div><b>电子签名</b><small>签名图像经文件网关存证，并绑定当前账号与时间戳。</small></div></header><SignaturePad :key="signaturePadKey" @signed="operationForm.fieldSignatureFile = $event" @cleared="operationForm.fieldSignatureFile = null" /><button class="pm-button primary" :disabled="saving || !operationForm.fieldSignatureFile" @click="runOperation('field-signature')">提交电子签名</button></section>
+              <section class="pm-field-step pm-field-checkin">
+                <header><span>01</span><div><b>GPS 现场签到</b><small>手机、电脑均可定位；误差不超过 100 米时提交，服务端确认后才算成功。</small></div></header>
+                <label><span>偏离说明（定位与现场不一致时填写）</span><input v-model.trim="operationForm.checkInDeviationReason" placeholder="例如 客户临时安排在同园区备用机房" maxlength="1000" :disabled="saving || fieldSyncing" /></label>
+                <button class="pm-button" :disabled="saving || fieldSyncing" @click="runOperation('field-check-in')">{{ selectedCheckInState?.phase === 'locating' ? '正在获取精确位置…' : selectedCheckInState?.phase === 'submitting' ? '正在提交签到…' : selectedPendingCheckIn ? '重试签到同步' : '获取定位并签到' }}</button>
+                <div class="pm-field-location" :class="selectedCheckInState?.phase" role="status" aria-live="polite">
+                  <b v-if="selectedCheckInState">{{ selectedCheckInState.message }}</b>
+                  <b v-if="fieldQueueError" role="alert">{{ fieldQueueError }}</b>
+                  <small v-if="selectedCheckInState?.position">经度 {{ selectedCheckInState.position.coords.longitude.toFixed(6) }} · 纬度 {{ selectedCheckInState.position.coords.latitude.toFixed(6) }} · 定位误差约 {{ Math.ceil(selectedCheckInState.position.coords.accuracy) }} 米 · 采集于 {{ formatDateTime(selectedCheckInState.position.timestamp) }}</small>
+                  <small v-else-if="selectedCheckInState?.capturedAt">上次签到采集于 {{ formatDateTime(selectedCheckInState.capturedAt) }}</small>
+                  <small v-else>请允许系统和浏览器使用精确位置；电脑定位较粗或室内信号不足时，可使用手机移至开阔处重试。</small>
+                </div>
+              </section>
+              <section class="pm-field-step"><header><span>02</span><div><b>填写现场记录</b><small>原始数据、环境条件与文件回执绑定同一采集时间。</small></div></header><div class="pm-form pm-operation-form"><label><span>现场原始数据 <em>*</em></span><textarea v-model.trim="operationForm.rawData" rows="3" placeholder="记录现场实测数据与依据" maxlength="2000"></textarea></label><label><span>环境条件 <em>*</em></span><textarea v-model.trim="operationForm.environment" rows="3" placeholder="记录现场环境条件" maxlength="500"></textarea></label><label><span>现场证据 <em>*</em></span><input type="file" accept="application/pdf,image/png,image/jpeg" @change="operationForm.fieldEvidenceFile = $event.target.files?.[0] || null" /><small>文件通过统一文件网关上传、校验并以 SHA-256 回执存证。</small></label><button class="pm-button" :disabled="saving" @click="runOperation('field')">保存现场记录</button></div></section>
+              <section class="pm-field-step"><header><span>03</span><div><b>电子签名</b><small>签名图像经文件网关存证，并绑定当前账号与时间戳。</small></div></header><SignaturePad :key="signaturePadKey" @signed="operationForm.fieldSignatureFile = $event" @cleared="operationForm.fieldSignatureFile = null" /><button class="pm-button" :disabled="saving || !operationForm.fieldSignatureFile" @click="runOperation('field-signature')">提交电子签名</button></section>
             </div>
-            <p v-if="selectedServiceItem && selectedServiceItem.status === '实施中' && canCompleteField" class="pm-form-hint" role="status"><b>缺项判定（服务端）</b><span class="pm-badge" :class="selectedFieldEvidenceStatus === FIELD_EVIDENCE_STATUS_READY ? 'normal' : '关注'">{{ selectedFieldEvidenceStatus === FIELD_EVIDENCE_STATUS_READY ? '已判定' : selectedFieldEvidenceStatus === FIELD_EVIDENCE_STATUS_PENDING ? '待同步' : '未知' }}</span>：{{ selectedFieldEvidence.label }}<span v-if="selectedFieldEvidenceDetails.length"> · 已具备 {{ selectedFieldEvidenceEvidenceSummary }}</span><button v-if="selectedFieldEvidenceStatus === FIELD_EVIDENCE_STATUS_UNKNOWN" type="button" class="pm-link" :disabled="fieldEvidenceLoading" @click="refreshSelectedFieldEvidence({ reportError: true })">{{ fieldEvidenceLoading ? '读取中…' : '重新读取' }}</button></p>
-            <button v-if="selectedServiceItem && selectedServiceItem.status === '实施中' && canCompleteField" class="pm-button" :disabled="saving || pendingFieldSyncCount > 0 || fieldEvidenceBlocksCompletion" @click="openResourceUsage('usage', true)">现场测评结束</button>
-            <label v-if="selectedServiceItem && selectedServiceItem.status === '实施中' && canCompleteField && !fieldEvidenceBlocksCompletion && selectedFieldEvidenceGaps.length" class="pm-field-incomplete"><span>缺项确认说明 <em>*</em></span><textarea v-model.trim="operationForm.fieldIncompleteReason" rows="2" :placeholder="`当前缺少：${selectedFieldEvidenceGaps.join('、')}。确实无法补齐时说明原因。`" maxlength="1000"></textarea></label>
-            <small v-if="pendingFieldSyncCount" class="pm-form-hint">仍有现场签到、记录或签名未同步，完成确认前请先联网补传。</small>
+            <div v-if="selectedServiceItem && selectedServiceItem.status === '实施中' && canCompleteField" class="pm-field-finish"><div class="pm-field-finish-status"><p class="pm-form-hint pm-field-verdict" role="status"><b>缺项判定（服务端）</b><span class="pm-badge" :class="selectedFieldEvidenceStatus === FIELD_EVIDENCE_STATUS_READY ? 'normal' : '关注'">{{ selectedFieldEvidenceStatus === FIELD_EVIDENCE_STATUS_READY ? '已判定' : selectedFieldEvidenceStatus === FIELD_EVIDENCE_STATUS_PENDING ? '待同步' : '未知' }}</span>：{{ selectedFieldEvidence.label }}<span v-if="selectedFieldEvidenceDetails.length"> · 已具备 {{ selectedFieldEvidenceEvidenceSummary }}</span><button v-if="selectedFieldEvidenceStatus === FIELD_EVIDENCE_STATUS_UNKNOWN" type="button" class="pm-link" :disabled="fieldEvidenceLoading" @click="refreshSelectedFieldEvidence({ reportError: true })">{{ fieldEvidenceLoading ? '读取中…' : '重新读取' }}</button></p>
+              <label v-if="selectedServiceItem && selectedServiceItem.status === '实施中' && canCompleteField && !fieldEvidenceBlocksCompletion && selectedFieldEvidenceGaps.length" class="pm-field-incomplete"><span>缺项确认说明 <em>*</em></span><textarea v-model.trim="operationForm.fieldIncompleteReason" rows="2" :placeholder="`当前缺少：${selectedFieldEvidenceGaps.join('、')}。确实无法补齐时说明原因。`" maxlength="1000"></textarea></label>
+              <small v-if="pendingFieldSyncCount" class="pm-form-hint">仍有现场签到、记录或签名未同步，完成确认前请先联网补传。</small>
+            </div>
+              <button v-if="selectedServiceItem && selectedServiceItem.status === '实施中' && canCompleteField" class="pm-button primary pm-field-complete" :disabled="saving || pendingFieldSyncCount > 0 || fieldEvidenceBlocksCompletion" @click="openResourceUsage('usage', true)">现场测评结束</button>
+            </div>
             <div v-else-if="!selectedServiceItem" class="pm-empty-mini">请先选择服务项</div>
           </section>
         </template>
@@ -4311,21 +4547,21 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <section class="pm-operational-stats"><article><span>{{ activeSection === 'allocation' ? '当前阶段服务项' : '待处理' }}</span><strong>{{ operationRows.length }}</strong><small>{{ activeSection === 'allocation' ? '含已分配、待补齐执行团队的服务项' : '来自当前工作区' }}</small></article><article><span>服务项总数</span><strong>{{ serviceItems.length }}</strong><small>以最新流程状态为准</small></article><article><span>已完成项目</span><strong>{{ completedProjectCount }}</strong><small>当前租户累计</small></article></section>
-          <section class="pm-filters"><label><ConsoleIcon name="search" /><input v-model="keyword" placeholder="搜索编号、项目或负责人"  maxlength="100"/></label><span>{{ operationRows.length }} 条结果</span></section>
           <section v-if="['allocation', 'inbox', 'planning', 'preparation', 'assignments', 'methods', 'exceptions', 'reports'].includes(activeSection)" class="pm-panel pm-operation-panel">
             <header><div><p class="pm-panel-kicker">现场操作</p><h2>服务项操作台</h2></div><span class="pm-operation-panel-hint">选择服务项后在右侧处理当前阶段</span></header>
             <div class="pm-operation-workspace">
               <aside class="pm-operation-queue" aria-label="服务项队列">
                 <div class="pm-operation-queue-head"><b>服务项队列</b><span>{{ activeSection === 'allocation' ? allocationItems.length : activeNodeItems.length }} 项</span></div>
-                <ServiceItemPicker v-if="activeSection === 'allocation'" :items="allocationItems" :selected-ids="selectedServiceItemIDs" multiple empty-text="暂无可分配服务项" hint="仅显示已完成拆解确认、当前处于待分配的项目；可多选批量分配。" @toggle="toggleServiceItem" />
-                <ServiceItemPicker v-else :items="activeNodeItems" :selected-ids="selectedServiceItem ? [selectedServiceItem.id] : []" empty-text="当前节点暂无可操作服务项" @select="selectServiceItem" />
+                <ServiceItemPicker v-if="activeSection === 'allocation'" :items="allocationItems" :projects="projects" :selected-ids="selectedServiceItemIDs" multiple empty-text="暂无可分配服务项" hint="仅显示已完成拆解确认、当前处于待分配的项目；可多选批量分配。" @toggle="toggleServiceItem" />
+                <ServiceItemPicker v-else :items="activeNodeItems" :projects="projects" :selected-ids="selectedServiceItem ? [selectedServiceItem.id] : []" empty-text="当前节点暂无可操作服务项" @select="selectServiceItem" />
               </aside>
               <div class="pm-operation-detail">
                 <div v-if="selectedServiceItem && activeSection !== 'allocation'" class="pm-operation-summary">
                   <div class="pm-operation-summary-main">
                     <span class="pm-panel-kicker">当前服务项</span>
-                    <b class="mono">{{ selectedServiceItem.id }}</b>
-                    <span>{{ selectedServiceProject?.name || selectedServiceItem.project_id }} · {{ selectedServiceItem.site || '未设置场所' }}</span>
+                    <b>{{ serviceItemLabel(selectedServiceItem, selectedServiceProject) }}</b>
+                    <small class="pm-service-code mono">服务项编号：{{ selectedServiceItem.id }}</small>
+                    <span>{{ selectedServiceItem.site || '未设置场所' }}</span>
                   </div>
                   <dl class="pm-operation-summary-meta">
                     <div><dt>客户</dt><dd>{{ selectedServiceProject?.customer || '—' }}</dd></div>
@@ -4347,7 +4583,6 @@ onBeforeUnmount(() => {
             <div v-if="selectedServiceItem" class="pm-panel-actions">
               <button v-if="canRevokeImplementation && selectedServiceItem.status === '待实施'" type="button" class="pm-button danger" :disabled="saving" @click="revokeDeliveryPhase('plan')">撤销实施计划</button>
               <button v-if="canRevokeImplementation && selectedServiceItem.status === '实施准备中'" type="button" class="pm-button danger" :disabled="saving" @click="revokeDeliveryPhase('preparation')">撤销实施准备并释放设备</button>
-              <button v-if="canRequestRollback && selectedServiceItem.status === '实施中'" type="button" class="pm-button" :disabled="saving" @click="submitRollbackRequest('FIELD_TO_PREPARATION')">申请回退至实施准备</button>
               <button v-if="canRequestRollback && selectedServiceItem.status === '现场实施完成' && ['RECTIFYING', 'COMPILING', 'REVIEWED'].includes(selectedServiceItem.report_status)" type="button" class="pm-button" :disabled="saving" @click="submitRollbackRequest('REPORT_TO_FIELD')">申请报告返工</button>
             </div>
             <section v-if="activeSection === 'inbox' && pendingRollbackRequests.length" class="pm-panel pm-approval-panel"><header><div><p class="pm-panel-kicker">回退审批</p><h2>待处理回退申请</h2></div><span>{{ pendingRollbackRequests.length }} 项</span></header><div v-for="request in pendingRollbackRequests" :key="request.id" class="pm-form-row"><span>{{ request.service_item_id }} · {{ request.payload?.kind === 'FIELD_TO_PREPARATION' ? '现场回退' : '报告返工' }} · {{ request.payload?.reason }}</span><template v-if="canApproveRollback && request.actor_user_id !== session?.user_id"><button type="button" class="pm-button primary" :disabled="saving" @click="decidePendingRollback(request, 'APPROVED')">批准回退</button><button type="button" class="pm-button danger" :disabled="saving" @click="decidePendingRollback(request, 'REJECTED')">驳回回退</button></template><button v-if="canRequestRollback && request.actor_user_id === session?.user_id" type="button" class="pm-button" :disabled="saving" @click="withdrawPendingRollback(request)">撤回申请</button></div></section>
@@ -4520,7 +4755,7 @@ onBeforeUnmount(() => {
             <header><div><p class="pm-panel-kicker">复核历史</p><h2>复核历史</h2></div><span>{{ methodHistory.length }} 条复核记录</span></header>
             <div class="pm-table-scroll"><table class="pm-table"><thead><tr><th scope="col">服务项</th><th scope="col">结论</th><th scope="col">复核意见</th><th scope="col">复核人</th><th scope="col">复核时间</th></tr></thead><tbody><tr v-for="event in methodHistory" :key="event.id"><td class="mono"><b>{{ event.service_item_id }}</b></td><td><span class="pm-badge" :class="event.payload?.decision === 'APPROVED' ? 'normal' : '风险'">{{ event.payload?.decision === 'APPROVED' ? '通过复核' : '已驳回' }}</span></td><td>{{ event.payload?.comment || '—' }}</td><td>{{ personLabel(event.actor_user_id, '—') }}</td><td>{{ formatDateTime(event.created_at) }}</td></tr><tr v-if="!methodHistory.length"><td colspan="5" class="pm-empty-mini">暂无特殊方法复核记录</td></tr></tbody></table></div>
           </section>
-          <section class="pm-table-panel"><div class="pm-table-scroll"><table class="pm-table"><thead><tr><th scope="col">事项 / 项目</th><th scope="col">内容摘要</th><th scope="col">负责人 / 归属</th><th scope="col">状态</th><th scope="col">{{ activeSection === 'allocation' ? '分配进度' : '完成度' }}</th><th scope="col">时限</th><th scope="col"></th></tr></thead><tbody><tr v-for="row in operationRows" :key="row.name"><td><b>{{ row.name }}</b></td><td><template v-if="Array.isArray(row.detail)"><span v-if="!row.detail.length">—</span><span v-else class="pm-code-pills"><span v-for="code in row.detail" :key="code" class="pm-code-pill">{{ code }}</span></span></template><template v-else>{{ row.detail }}</template><span v-if="row.warning" class="pm-cell-warning">{{ row.warning }}</span></td><td>{{ row.owner }}</td><td><span class="pm-badge-stack"><StatusTag v-if="row.priorState" family="pm" tone="neutral" :label="row.priorState" /><StatusTag family="pm" :tone="statusTone(row.state)" :label="row.state" /></span></td><td><div class="pm-inline-progress"><i :style="{ width: `${row.progress}%` }"></i></div><small>{{ row.progress }}%</small></td><td>{{ row.due }}</td><td class="pm-col-actions"><button class="pm-link" @click="openOperationDetail(row)">查看详情</button></td></tr></tbody></table></div><div v-if="!operationRows.length" class="pm-empty"><ConsoleIcon name="info" /><b>暂无数据</b><span>当前页面尚无待处理事项</span></div></section>
+          <section class="pm-table-panel"><div class="pm-table-scroll"><table class="pm-table"><thead><tr><th scope="col">事项 / 项目</th><th scope="col">内容摘要</th><th scope="col">负责人 / 归属</th><th scope="col">状态</th><th scope="col">{{ activeSection === 'allocation' ? '分配进度' : '完成度' }}</th><th scope="col">时限</th><th scope="col"></th></tr></thead><tbody><tr v-for="row in operationRows" :key="row.id"><td><b>{{ operationRowIdentity(row).label }}</b><small v-if="operationRowIdentity(row).code" class="pm-service-code mono">服务项编号：{{ operationRowIdentity(row).code }}</small></td><td><template v-if="Array.isArray(row.detail)"><span v-if="!row.detail.length">—</span><span v-else class="pm-code-pills"><span v-for="code in row.detail" :key="code" class="pm-code-pill">{{ code }}</span></span></template><template v-else>{{ row.detail }}</template><span v-if="row.warning" class="pm-cell-warning">{{ row.warning }}</span></td><td>{{ row.owner }}</td><td><span class="pm-badge-stack"><StatusTag v-if="row.priorState" family="pm" tone="neutral" :label="row.priorState" /><StatusTag family="pm" :tone="statusTone(row.state)" :label="row.state" /></span></td><td><div class="pm-inline-progress"><i :style="{ width: `${row.progress}%` }"></i></div><small>{{ row.progress }}%</small></td><td>{{ row.due }}</td><td class="pm-col-actions"><button class="pm-link" @click="openOperationDetail(row)">查看详情</button></td></tr></tbody></table></div><div v-if="!operationRows.length" class="pm-empty"><ConsoleIcon name="info" /><b>暂无数据</b><span>当前页面尚无待处理事项</span></div></section>
         </template>
         <section
           v-if="session?.permissions?.includes('project.read') && workspaceReady && !loading && !loadError && ['planning', 'preparation', 'qualifications', 'equipment', 'implementation', 'reports'].includes(activeSection)"

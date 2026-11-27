@@ -168,8 +168,8 @@ test('项目列表 KPI、趋势图、资质筛选与空态不发生视觉回归'
 
 test('执行总览的在途项目以项目名称为主信息并悬停提示项目编号', () => {
   assert.match(source, /<th scope="col">项目名称<\/th><th scope="col">客户<\/th>/)
-  assert.match(source, /:title="`项目编号：\$\{project\.id\}`"/)
-  assert.match(source, /<b>\{\{ project\.name \|\| '未命名项目' \}\}<\/b>/)
+  assert.match(source, /:title="`\$\{project\.name \|\| '未命名项目'\}，项目编号：\$\{project\.id\}`"/)
+  assert.match(source, /<b class="ui-record-name">\{\{ project\.name \|\| '未命名项目' \}\}<\/b>/)
   assert.match(source, /:aria-label="`\$\{project\.name \|\| '未命名项目'\}，项目编号：\$\{project\.id\}`"/)
   assert.match(source, /\[project\.name, project\.id, project\.customer/)
   assert.match(source, /placeholder="搜索项目名称 \/ 项目编号 \/ 客户名称 \/ 服务项"/)
@@ -448,8 +448,9 @@ test('所有业务节点只展示当前归属项目并在回退后清除原节�
   assert.match(source, /const latestWorkflowEventByItem = computed/)
   assert.match(source, /IMPLEMENTATION_PLAN_REVOKED/)
   assert.match(source, /PREPARATION_REVOKED/)
-  assert.match(source, /event\.payload\?\.kind === 'FIELD_TO_PREPARATION'/)
-  assert.match(source, /import \{ implementationPlanReady, projectAllowsWorkflowNode \} from '@\/modules\/project_management\/workflowNode'/)
+  assert.match(workflowNodeSource, /event\.payload\?\.kind === 'FIELD_TO_PREPARATION'/)
+  assert.match(source, /serviceItemPreparationConfirmed\(item, latestWorkflowEvent\(item\)\) === false/)
+  assert.match(source, /import \{\s*implementationPlanReady, projectAllowsWorkflowNode, serviceItemPreparationConfirmed,\s*\} from '@\/modules\/project_management\/workflowNode'/)
   assert.match(workflowNodeSource, /export function implementationPlanReady\(item\)/)
   assert.match(workflowNodeSource, /Boolean\(item\.team_lead_id && item\.project_manager_id && \(item\.engineer_ids \|\| \[\]\)\.length\)/)
   assert.match(workflowNodeSource, /item\.conflict_status === 'PASSED'/)
@@ -1132,7 +1133,7 @@ test('每个写操作入口都按服务端同款权限码门控', () => {
   assert.match(source, /selectedServiceItem && selectedServiceItem\.status === '实施中' && canExecuteField" class="pm-field-workflow"/)
   assert.match(source, /class="pm-form pm-operation-form"/)
   // BIZ-PROJECT-06：完成按钮除"待同步"外还必须受服务端缺项判定约束（判定未知即禁用）。
-  assert.match(source, /selectedServiceItem\.status === '实施中' && canCompleteField" class="pm-button" :disabled="saving \|\| pendingFieldSyncCount > 0 \|\| fieldEvidenceBlocksCompletion" @click="openResourceUsage\('usage', true\)"/)
+  assert.match(source, /selectedServiceItem\.status === '实施中' && canCompleteField" class="pm-button primary pm-field-complete" :disabled="saving \|\| pendingFieldSyncCount > 0 \|\| fieldEvidenceBlocksCompletion" @click="openResourceUsage\('usage', true\)"/)
   assert.match(source, /:disabled="saving \|\| !resourceUsageDialogItem \|\| !canCompleteField \|\| fieldEvidenceBlocksCompletion \|\| pendingFieldSyncCount > 0"/)
   assert.match(source, />现场测评结束<\/button>/)
   assert.match(source, /v-if="canReportDeviation" class="pm-button primary" :disabled="saving" @click="runOperation\('exception-report'\)"/)
@@ -1600,7 +1601,7 @@ test('现场证据通过统一文件网关上传并以回执提交', () => {
 test('现场实施支持 GPS、电子签名与可重放离线队列', async () => {
   const offlineQueueSource = await readFile(new URL('./offlineFieldQueue.js', import.meta.url), 'utf8')
   const signaturePadSource = await readFile(new URL('./components/SignaturePad.vue', import.meta.url), 'utf8')
-  assert.match(source, /navigator\.geolocation\.getCurrentPosition/)
+  assert.match(source, /acquireFieldPosition\(\{ signal, onProgress \}\)/)
   assert.match(source, /newFieldOperationID\('checkin'\)/)
   assert.match(source, /newFieldOperationID\('record'\)/)
   assert.match(source, /newFieldOperationID\('signature'\)/)
