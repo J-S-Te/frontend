@@ -16,6 +16,7 @@ function component(api = {}, permissions = true) {
   const dependencies = {
     ref, computed, reactive: value => value, watch: () => {}, onMounted: () => {},
     defineEmits: () => (...args) => events.push(args), defineProps: () => ({ prefillUserId: '' }), hasPermission: () => permissions,
+    useCurrentPrincipal: () => ({ principal: ref(null) }),
     // 关联数据失效订阅：沙箱只验证组件逻辑，订阅本身由 relatedDataRefresh.test.mjs 覆盖。
     useRelatedDataInvalidation: () => () => {}, RELATED_DATA, loadAllCatalogPages,
     useDictionaryOptions: (_key, options) => ({ options: ref(options.fallback) }), formatUserError,
