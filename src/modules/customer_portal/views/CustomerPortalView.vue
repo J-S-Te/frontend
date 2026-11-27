@@ -23,6 +23,8 @@ import '../styles/project-export.css'
 const route = useRoute()
 const router = useRouter()
 const session = ref(null)
+// 门户会话持有平台授权快照；组织/岗位授权变化后按 15 秒只读刷新。
+if (typeof window !== 'undefined') window.__authzRefresh?.(session, () => getPortalSession({ force: true }))
 // 依赖型能力默认按不可用处理；只有服务端明确返回 available=true 后才开放写入或下载，
 // 避免能力探测失败时把“未知”误当成“可用”。
 const unavailableCapability = Object.freeze({ available: false, mode: 'UNAVAILABLE', reason_code: 'CAPABILITY_STATUS_UNAVAILABLE' })

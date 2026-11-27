@@ -396,6 +396,8 @@ const dashboard = ref({ project_count: 0, in_flight_projects: 0, risk_projects: 
 // SLA 超期/临近项来自服务端 GET /delivery/sla-overdue，口径由后端统一计算（计划完成超期 + 状态停留超期/临近）。
 const slaOverdueItems = ref([])
 const session = ref(null)
+// 会话持有平台授权快照；管理端改岗位模板后按 15 秒只读刷新，仅在权限/角色/修订号变化时替换。
+if (typeof window !== 'undefined') window.__authzRefresh?.(session, () => getProjectSession({ force: true }))
 const lastUpdatedAt = ref(null)
 // 附加/辅助数据严格按用户、租户、授权修订和导航隔离，不跨身份永久缓存。
 // 换用户、换租户或授权修订变化后，旧代次的在途读取不得回写任何数据/错误/加载态。

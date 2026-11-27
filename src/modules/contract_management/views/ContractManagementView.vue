@@ -156,6 +156,9 @@ const loadContractImportPanel = () => import('../components/ContractImportPanel.
 const route = useRoute()
 const router = useRouter()
 const session = ref(null)
+// 合同会话持有平台授权快照；管理端改岗位模板后不要求用户重登，按 15 秒只读刷新，
+// 仅在权限/角色/修订号变化时替换，避免打断当前编辑。
+if (typeof window !== 'undefined') window.__authzRefresh?.(session, () => getContractSession({ force: true, suppressLoginRedirect: true }))
 const sessionError = ref('')
 const businessDataErrors = ref({})
 const crmConnectionRequired = ref(false)

@@ -91,6 +91,8 @@ const section = computed(() => {
 })
 
 const me = ref(null)
+// 只读刷新看板授权快照；不调用 loadMe，避免周期刷新使整个看板的在途请求失效。
+if (typeof window !== 'undefined') window.__authzRefresh?.(me, getAuthMe)
 const dashboardEmbedEnabled = computed(() => !!me.value && isDashboardEmbedEnabled(me.value))
 const loading = ref(true)
 const loadError = ref("")

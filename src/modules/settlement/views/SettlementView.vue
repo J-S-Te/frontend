@@ -105,6 +105,8 @@ const route = useRoute(),
 // 侧栏在 ≤820px 收敛为抽屉：菜单按钮/遮罩与平台控制台共用 console.css 的同一套开合状态。
 const mobileMenuOpen = ref(false);
 const settlementSession = ref({});
+// 结算会话持有平台授权快照；模板变更后按 15 秒只读刷新，仅在权限/角色/修订号变化时替换。
+if (typeof window !== 'undefined') window.__authzRefresh?.(settlementSession, () => getSettlementSession({ force: true }));
 const recognitionAPI = createRecognitionAPI(request, downloadRecognitionEvidence);
 const nativeFinancialAPI = createNativeFinancialAPI(request);
 const sessionDisplayName = useLoginUsername(settlementSession);

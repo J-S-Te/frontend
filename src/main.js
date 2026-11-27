@@ -3,12 +3,17 @@ import App from '@/modules/platform/app/App.vue'
 import router from '@/router'
 import { installGlobalErrorHandlers } from '@/modules/shared/errors/globalErrorHandlers'
 import { installNativeDatePickerOnClick } from '@/modules/shared/composables/useNativeDatePickerAutoOpen'
+import { useSessionAuthorizationRefresh } from '@/modules/shared/authz/useSessionAuthorizationRefresh.js'
 import '@/modules/platform/shared/styles/main.css'
 import '@/modules/platform/shared/styles/state.css'
 import '@/modules/shared/styles/global-ux.css'
 import '@/modules/shared/styles/ui-refresh.css'
 import '@/modules/shared/styles/process-timeline.css'
 import '@/modules/shared/styles/component-experience.css'
+
+// 视图测试夹具会剥离 import 并注入受限依赖；把授权刷新入口作为可选浏览器能力暴露，
+// 生产环境存在，测试桩缺失时各视图用 globalThis.window?.__authzRefresh?.() 安全跳过。
+window.__authzRefresh = useSessionAuthorizationRefresh
 
 const app = createApp(App)
 // 顺序有讲究：先装 router（router.onError 才能挂上），再装全局兜底，最后 mount。

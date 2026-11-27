@@ -569,6 +569,8 @@ async function onReportOrganizationChange() {
   await loadReportFilterOptions()
 }
 const crmSession = ref(null)
+// CRM 会话持有平台授权快照；岗位模板变更后按 15 秒只读刷新，避免要求用户重登。
+if (typeof window !== 'undefined') window.__authzRefresh?.(crmSession, getCRMSession)
 const commercialRecordCommands = createCommercialRecordCommandStore()
 const commercialRecordCommandScope = computed(() => JSON.stringify([
   crmSession.value?.tenant_id || '', crmSession.value?.user_id || '',

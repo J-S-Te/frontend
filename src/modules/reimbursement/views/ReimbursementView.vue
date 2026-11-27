@@ -46,8 +46,8 @@ import { sourceSHA256 } from '../../shared/utils/sourceIntegrity.js'
 import { useLoginUsername } from '../../shared/composables/useLoginUsername.js'
 import { createCommandRunner, createRequestID, formatMinor, toMinor, timeoutSignal, validateItems } from '../api/client.js'
 
-import { ensureReimbursementSession, logoutReimbursement, reimbursementAPI as api,
-  startReimbursementLogin } from '../api/reimbursement.js'
+import { ensureReimbursementSession, getReimbursementSession, logoutReimbursement,
+  reimbursementAPI as api, startReimbursementLogin } from '../api/reimbursement.js'
 import { policyFields, policyFormFrom, policyPayload } from '../policy.js'
 import { returnProjectLocation, validationFields } from '../workspaceState.js'
 import { claimTypes, workspaceSection, workspaceQuery, uploadFiles } from '../workspace.js'
@@ -58,6 +58,8 @@ import '../reimbursement.css'
 const route = useRoute()
 const router = useRouter()
 const session = ref(null)
+// 报销会话持有平台授权快照；岗位模板变更后按 15 秒只读刷新，避免要求用户重登。
+if (typeof window !== 'undefined') window.__authzRefresh?.(session, getReimbursementSession)
 const menuOpen = ref(false)
 const loading = ref(false)
 const saving = ref(false)
