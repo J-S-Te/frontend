@@ -79,7 +79,7 @@ test('缺少管理权限或项目标识时不读取默认人员和目录', async
     await settlePanel()
     await mounted.state.loadParticipants()
     await mounted.state.loadPersonnel()
-    await mounted.state.addException()
+    await mounted.state.saveException()
     await mounted.state.removeException({ subject_id: 'x', person: { version: 1 } })
     assert.equal(reads, 0)
     assert.equal(writes, 0)
@@ -121,5 +121,118 @@ test('人员会话切换时丢弃旧名单，即使项目和权限名称相同',
     pending[1]({ items: [], implementation_participants: { items: [] } })
     await settlePanel()
     assert.deepEqual(mounted.state.implementationParticipants.value, [])
+  } finally { mounted.unmount() }
+})
+
+test('新增例外优先提供已加载的实施人员，目录同一主体只出现一次', async () => {
+  const mounted = await mountExpensePanel({
+    listPersonnel: async () => ({
+      items: [{ user_id: 'outsider', display_name: '其他人员' },
+        { user_id: 'implementer', display_name: '目录叶工' }],
+    }),
+  })
+  try {
+    await settlePanel()
+    await mounted.state.loadPersonnel()
+    assert.deepEqual(mounted.state.exceptionCandidates.value.map(person => person.id), ['implementer', 'outsider'])
+    assert.equal(mounted.state.exceptionForm.value.subject_id, '')
+  } finally { mounted.unmount() }
+})
+
+test('编辑后保存同一主体及当前版本，保留未修改的精确生效时间', async () => {
+  const record = { subject_id: 'extra', version: 3, status: 'ACTIVE',
+    valid_from: '2026-11-10T02:30:45Z', valid_until: '2027-01-10T10:00:00Z', reason: '原原因' }
+  const writes = []
+  const mounted = await mountExpensePanel({
+    getProjectExpenseParticipants: async () => ({ items: [record], implementation_participants: { items: defaults } }),
+    putProjectExpenseParticipant: async (...args) => { writes.push(args) },
+  })
+  try {
+    await settlePanel()
+    mounted.state.editException(mounted.state.activeExceptions.value[0])
+    assert.equal(mounted.state.exceptionForm.value.valid_from, '2026-11-10T10:30')
+    assert.equal(mounted.state.exceptionForm.value.valid_until, '2027-01-10T18:00')
+    mounted.state.exceptionForm.value.valid_until = '2027-02-10T18:30'
+    mounted.state.exceptionForm.value.reason = '更新截止时间'
+    await mounted.state.saveException()
+    assert.deepEqual(writes, [['p', {
+      subject_id: 'extra', version: 3, valid_from: '2026-11-10T02:30:45Z',
+      valid_until: '2027-02-10T18:30', reason: '更新截止时间',
+    }]])
+    assert.match(mounted.state.participantNotice.value, /例外资格已更新/)
+    assert.deepEqual(mounted.state.implementationParticipants.value, defaults)
+  } finally { mounted.unmount() }
+})
+
+test('版本冲突刷新后页记录并保留输入，核对新版本后才允许再次保存', async () => {
+  const firstPage = Array.from({ length: 20 }, (_, index) => ({ subject_id: `a-${index}` }))
+  const shiftedPage = Array.from({ length: 20 }, (_, index) => ({ subject_id: `shifted-${index}` }))
+  const record = { subject_id: 'extra', version: 3, status: 'ACTIVE',
+    valid_from: '2026-11-10T02:30:00Z', valid_until: '2027-01-10T10:00:00Z', reason: '旧原因' }
+  const reads = []
+  const writes = []
+  const mounted = await mountExpensePanel({
+    getProjectExpenseParticipants: async (_project, cursor) => {
+      reads.push(cursor)
+      const recent = { ...record, version: 4, valid_from: '2026-11-12T02:30:45Z', reason: '他人更新' }
+      const page = !cursor ? firstPage : !writes.length ? [record]
+        : cursor === 'a-19' ? shiftedPage : [recent]
+      return { items: page, implementation_participants: { items: defaults } }
+    },
+    putProjectExpenseParticipant: async (_project, form) => {
+      writes.push(form)
+      if (writes.length === 1) throw Object.assign(new Error('版本冲突'), { status: 409 })
+    },
+  })
+  try {
+    await settlePanel()
+    await mounted.state.loadParticipants(true)
+    mounted.state.editException(mounted.state.activeExceptions.value[0])
+    mounted.state.exceptionForm.value.valid_until = '2027-02-10T18:30'
+    mounted.state.exceptionForm.value.reason = '保留我的修改'
+    await mounted.state.saveException()
+    assert.deepEqual(reads, ['', 'a-19', 'a-19', 'shifted-19'])
+    assert.equal(mounted.state.latestException.value.version, 4)
+    assert.equal(mounted.state.exceptionForm.value.reason, '保留我的修改')
+    assert.equal(mounted.state.exceptionForm.value.valid_until, '2027-02-10T18:30')
+    await mounted.state.saveException()
+    assert.equal(writes.length, 1)
+    mounted.state.acceptLatestExceptionVersion()
+    assert.equal(mounted.state.exceptionForm.value.valid_from, '2026-11-12T10:30')
+    await mounted.state.saveException()
+    assert.equal(writes[1].valid_from, '2026-11-12T02:30:45Z')
+    assert.equal(writes[1].valid_until, '2027-02-10T18:30')
+    assert.deepEqual(writes.map(({ version, reason }) => [version, reason]), [
+      [3, '保留我的修改'], [4, '保留我的修改'],
+    ])
+    assert.deepEqual(mounted.state.implementationParticipants.value, defaults)
+  } finally { mounted.unmount() }
+})
+
+test('冲突记录已被撤销时保留编辑输入，无法确认或覆盖已撤销记录', async () => {
+  const record = { subject_id: 'extra', version: 3, status: 'ACTIVE',
+    valid_from: '2026-11-10T02:30:00Z', valid_until: '2027-01-10T10:00:00Z', reason: '旧原因' }
+  let writes = 0
+  const mounted = await mountExpensePanel({
+    getProjectExpenseParticipants: async () => ({
+      items: [writes ? { ...record, version: 4, status: 'REVOKED' } : record],
+      implementation_participants: { items: defaults },
+    }),
+    putProjectExpenseParticipant: async () => {
+      writes++
+      throw Object.assign(new Error('版本冲突'), { status: 409 })
+    },
+  })
+  try {
+    await settlePanel()
+    mounted.state.editException(mounted.state.activeExceptions.value[0])
+    mounted.state.exceptionForm.value.reason = '保留撤销前的输入'
+    await mounted.state.saveException()
+    assert.equal(mounted.state.latestException.value, null)
+    assert.deepEqual(mounted.state.activeExceptions.value, [])
+    assert.equal(mounted.state.exceptionForm.value.reason, '保留撤销前的输入')
+    mounted.state.acceptLatestExceptionVersion()
+    await mounted.state.saveException()
+    assert.equal(writes, 1)
   } finally { mounted.unmount() }
 })
