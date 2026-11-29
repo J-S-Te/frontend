@@ -8,7 +8,7 @@ test('费用参与资格从人员目录选择主体，未读取到姓名时保�
   assert.match(source, /listPersonnel/)
   assert.match(source, /personnelOptions/)
   assert.match(source, /<select v-model="exceptionForm\.subject_id"/)
-  assert.match(source, /v-for="person in personnelOptions"/)
+  assert.match(source, /v-for="person in exceptionCandidates"/)
   assert.match(source, /:value="person\.id"/)
   assert.match(source, /personnelNames\.value\[person\.subject_id\]/)
 })

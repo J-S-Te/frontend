@@ -1030,10 +1030,11 @@ test('同一文件不同解析运行的来源视图保持所选来源，不误�
   } finally { fixture.unmount() }
 })
 
-test('候选业务模板明确显示缺总额和不确定分组，不把空值呈现零元票据', async () => {
+test('候选卡片展示多条票面明细、缺总额和不确定分组，不把空值呈现零元票据', async () => {
   const doc = { id: 'doc', status: 'READY', file_id: 'file', version: 2,
     detail: { purpose: 'reimbursement.invoice.original', parse_result: { documents: [
-      { invoice_number: '', gross_minor: '', group_kind: 'AMBIGUOUS_MERGE_OR_CONTINUATION', issues: ['TOTAL_MISSING'] },
+      { invoice_number: '', gross_minor: '', group_kind: 'AMBIGUOUS_MERGE_OR_CONTINUATION', issues: ['TOTAL_MISSING'],
+        detail_lines: [{ name: '现场技术服务' }, { name: '报告编制服务' }] },
     ] } } }
   const fixture = await mountPage(['expense.invoice.read', 'expense.invoice.upload'], async (path) =>
     path === '/invoice-documents/doc' ? doc : { items: [], total: 0 }, 'invoice-upload')
@@ -1042,6 +1043,11 @@ test('候选业务模板明确显示缺总额和不确定分组，不把空值�
     await fixture.state.readDocument()
     await fixture.state.prepareManualInvoice(fixture.state.parsedCandidates.value[0])
     const html = await fixture.html()
+    assert.match(html, /aria-label="发票识别卡片"/)
+    assert.match(html, /现场技术服务 等 2 项/)
+    assert.match(html, /报告编制服务/)
+    assert.match(html, /辅助填写人工复核/)
+    assert.match(html, /从此原件新建 \/ 继续拆分另一张票/)
     assert.match(html, /缺失，需人工填写/)
     assert.match(html, /合并或接续关系不确定，需人工判断/)
     assert.match(html, /创建这张待复核票据/)
