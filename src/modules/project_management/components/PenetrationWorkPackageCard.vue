@@ -23,9 +23,11 @@ const props = defineProps({
   resolveEngineerName: { type: Function, default: () => '历史指派人员' },
   autoEnsure: { type: Boolean, default: false },
   compact: { type: Boolean, default: false },
+  collapsed: { type: Boolean, default: false },
 })
 const emit = defineEmits(['updated', 'notify'])
 
+const readOnly = computed(() => props.compact || props.collapsed)
 const workPackage = ref(props.item?.penetration_work_package || null)
 const busy = ref(false)
 const draftConflict = ref(false)
@@ -296,18 +298,18 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
 </script>
 
 <template>
-  <article class="pen-package" :class="{ compact }">
+  <article class="pen-package" :class="{ compact: readOnly }">
     <header>
       <div><small>父服务项附属工作 · 不计入服务项与结算</small><h3>渗透测试专项</h3></div>
       <div class="pen-statuses"><span>{{ decisionLabel }}</span><span v-if="workPackage">{{ executionLabel }}</span><span v-if="workPackage">报告：{{ reportLabel }}</span></div>
     </header>
-    <p v-if="draftConflict" role="status">专项版本已变化，已保留当前输入。
+    <p v-if="!readOnly && draftConflict" role="status">专项版本已变化，已保留当前输入。
       <button class="pm-button" type="button" :disabled="busy" @click="resetPackageDraft">采用最新版本</button>
     </p>
 
     <div v-if="!workPackage" class="pen-empty">
       <p>{{ canManage ? '该历史等保服务项尚未建立专项记录，可按需建立。' : '专项将在项目经理进入实施计划时建立。' }}</p>
-      <button v-if="canManage && !compact" class="pm-button primary" type="button" :disabled="busy || draftConflict" @click="ensurePackage">建立专项工作包</button>
+      <button v-if="canManage && !readOnly" class="pm-button primary" type="button" :disabled="busy || draftConflict" @click="ensurePackage">建立专项工作包</button>
     </div>
 
     <template v-else>
@@ -319,7 +321,7 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
       </dl>
       <p v-if="workPackage.communication_summary" class="pen-note">沟通结论：{{ workPackage.communication_summary }}</p>
 
-      <section v-if="canManage && canChangeDecision && (workPackage.decision_status !== 'REQUIRED' || workPackage.execution_status === 'NOT_STARTED')" class="pen-form">
+      <section v-if="!readOnly && canManage && canChangeDecision && (workPackage.decision_status !== 'REQUIRED' || workPackage.execution_status === 'NOT_STARTED')" class="pen-form">
         <h4>{{ workPackage.decision_status === 'PENDING' ? '记录客户沟通结论' : '变更开展结论' }}</h4>
         <div class="pen-choice"><label><input v-model="decision.status" type="radio" value="REQUIRED" />开展</label><label><input v-model="decision.status" type="radio" value="NOT_REQUIRED" />不开展</label></div>
         <label><span>客户联系人 *</span><input v-model.trim="decision.customerContact"  maxlength="128"/></label>
@@ -329,9 +331,9 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
         <button class="pm-button primary" type="button" :disabled="busy || draftConflict" @click="submitDecision">保存沟通结论</button>
       </section>
 
-      <section v-if="workPackage.decision_status === 'REQUIRED'" class="pen-stage">
+      <section v-if="!collapsed && workPackage.decision_status === 'REQUIRED'" class="pen-stage">
         <div class="pen-stage-head"><h4>专项计划与授权边界</h4><span>{{ workPackage.auth_doc_no || '待补充授权' }}</span></div>
-        <div v-if="canManage && ['NOT_STARTED', 'CANCELLED'].includes(workPackage.execution_status)" class="pen-form">
+        <div v-if="!readOnly && canManage && ['NOT_STARTED', 'CANCELLED'].includes(workPackage.execution_status)" class="pen-form">
           <label><span>计划开始 *</span><input v-model="plan.plannedStart" type="datetime-local" /></label>
           <label><span>计划结束 *</span><input v-model="plan.plannedEnd" type="datetime-local" /></label>
           <div class="pen-field wide">
@@ -360,12 +362,12 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
           <div><dt>应急 / 回滚</dt><dd>{{ workPackage.emergency_contact || '待补充' }} / {{ workPackage.rollback_plan || '待补充' }}</dd></div>
         </dl>
 
-        <div v-if="!compact" class="pen-actions">
+        <div v-if="!readOnly" class="pen-actions">
           <button v-if="canExecute && workPackage.execution_status === 'NOT_STARTED'" class="pm-button primary" type="button" :disabled="busy || draftConflict" @click="execute('START')">开始测试</button>
           <button v-if="canExecute && workPackage.execution_status === 'IN_PROGRESS'" class="pm-button primary" type="button" :disabled="busy || draftConflict" @click="execute('COMPLETE')">确认测试完成</button>
         </div>
 
-        <div v-if="!compact && canManage && ['NOT_STARTED', 'IN_PROGRESS'].includes(workPackage.execution_status)" class="pen-form cancellation">
+        <div v-if="!readOnly && canManage && ['NOT_STARTED', 'IN_PROGRESS'].includes(workPackage.execution_status)" class="pen-form cancellation">
           <h4>取消专项并归入不开展</h4>
           <label><span>客户联系人 *</span><input v-model.trim="cancellation.customerContact"  maxlength="128"/></label>
           <label><span>沟通时间 *</span><input v-model="cancellation.communicatedAt" type="datetime-local" /></label>
@@ -375,7 +377,7 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
         </div>
       </section>
 
-      <section v-if="!compact && workPackage.execution_status === 'COMPLETED'" class="pen-stage">
+      <section v-if="!readOnly && workPackage.execution_status === 'COMPLETED'" class="pen-stage">
         <div class="pen-stage-head"><h4>独立专项报告</h4><span>R{{ workPackage.report_revision }}</span></div>
         <div v-if="workPackage.report_status === 'DRAFTING' && permissionSet.has('project.report.prepare')" class="pen-upload">
           <input type="file" accept="application/pdf" @change="reportFile = $event.target.files?.[0] || null; pendingReportArtifact = null" />
@@ -388,17 +390,90 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
 </template>
 
 <style scoped>
-.pen-package{margin:18px 0;padding:20px;border:1px solid #c9dcf6;border-radius:16px;background:linear-gradient(145deg,#f7fbff,#fff);box-shadow:0 8px 24px #1d4ed80d}.pen-package>header,.pen-stage-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.pen-package h3,.pen-package h4{margin:3px 0 0;color:#172033}.pen-package header small{color:#64748b}.pen-statuses{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}.pen-statuses span,.pen-stage-head span{padding:5px 9px;border-radius:999px;background:#e8f1ff;color:#1d4ed8;font-size:12px}.pen-empty,.pen-note{color:#64748b}.pen-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}.pen-summary div{padding:10px;border-radius:10px;background:#f3f7fc}.pen-summary dt{font-size:12px;color:#64748b}.pen-summary dd{margin:5px 0 0;color:#172033;overflow-wrap:anywhere}.pen-summary.details{grid-template-columns:repeat(2,minmax(0,1fr))}.pen-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px;padding:16px;border-radius:12px;background:#f5f8fc}.pen-form h4,.pen-form .wide,.pen-form>.pm-button,.pen-choice{grid-column:1/-1}.pen-form label,.pen-field{display:grid;gap:6px;color:#44516a;font-size:13px}.pen-form input,.pen-form textarea{box-sizing:border-box;width:100%;padding:9px 11px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#172033}.pen-choice{display:flex;gap:20px}.pen-choice label{display:flex;grid-template-columns:auto 1fr;align-items:center}.pen-choice input{width:auto}.pen-stage{margin-top:18px;padding-top:16px;border-top:1px solid #dde7f2}.pen-actions,.pen-upload{display:flex;align-items:center;gap:10px;margin-top:14px}.cancellation{border:1px solid #fecaca;background:#fff7f7}.compact .pen-form{display:none}.compact{padding:16px}.compact .pen-summary{grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:900px){.pen-summary,.pen-summary.details,.pen-form{grid-template-columns:1fr}.pen-package>header{display:grid}.pen-statuses{justify-content:flex-start}}
-
-/* 深色主题：渗透工作包卡片写死的浅蓝底、白输入框与墨色；浅色声明未改。 */
-[data-theme="dark"] .pen-package{border-color:var(--border);background:linear-gradient(145deg,var(--surface-tint),var(--surface-card));box-shadow:var(--shadow-raised)}
-[data-theme="dark"] .pen-package h3,[data-theme="dark"] .pen-package h4,[data-theme="dark"] .pen-summary dd{color:var(--text)}
-[data-theme="dark"] .pen-package header small,[data-theme="dark"] .pen-empty,[data-theme="dark"] .pen-note,[data-theme="dark"] .pen-summary dt{color:var(--text-muted)}
-[data-theme="dark"] .pen-statuses span,[data-theme="dark"] .pen-stage-head span{background:var(--chip-brand);color:var(--primary-ink-strong)}
-[data-theme="dark"] .pen-summary div{background:var(--surface-muted)}
-[data-theme="dark"] .pen-form{background:var(--surface-muted)}
-[data-theme="dark"] .pen-form label,[data-theme="dark"] .pen-field{color:var(--text-secondary)}
-[data-theme="dark"] .pen-form input,[data-theme="dark"] .pen-form textarea{border-color:var(--border);background:var(--surface-input);color:var(--text)}
-[data-theme="dark"] .pen-stage{border-top-color:var(--border)}
-[data-theme="dark"] .cancellation{border-color:var(--danger-border);background:var(--danger-soft)}
+.pen-package {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--pm-line);
+  border-radius: var(--pm-r-md);
+  background: var(--pm-card);
+  color: var(--pm-body);
+}
+.pen-package > header,
+.pen-stage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--pm-sp-3);
+}
+.pen-package h3,
+.pen-package h4 { margin: 3px 0 0; color: var(--pm-ink); font-size: var(--pm-fs-label); }
+.pen-package header small { color: var(--pm-muted); font-size: var(--pm-fs-nano); }
+.pen-statuses { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.pen-statuses span,
+.pen-stage-head span {
+  padding: 3px 8px;
+  border: 1px solid var(--pm-line-soft);
+  border-radius: 999px;
+  background: var(--pm-sunken);
+  color: var(--pm-body);
+  font-size: var(--pm-fs-nano);
+  white-space: nowrap;
+}
+.pen-empty,
+.pen-note { color: var(--pm-muted); font-size: var(--pm-fs-hint); }
+.pen-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--pm-sp-2);
+  margin: var(--pm-sp-3) 0 0;
+}
+.pen-summary div { padding: 8px 10px; border-radius: var(--pm-r-sm); background: var(--pm-sunken); }
+.pen-summary dt { color: var(--pm-muted); font-size: var(--pm-fs-nano); }
+.pen-summary dd { margin: 4px 0 0; color: var(--pm-body); font-size: var(--pm-fs-hint); font-weight: var(--pm-fw-semibold); overflow-wrap: anywhere; }
+.pen-summary.details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pen-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--pm-sp-2);
+  margin-top: var(--pm-sp-3);
+  padding: var(--pm-sp-3);
+  border: 1px solid var(--pm-line-soft);
+  border-radius: var(--pm-r-sm);
+  background: var(--pm-sunken);
+}
+.pen-form h4,
+.pen-form .wide,
+.pen-form > .pm-button,
+.pen-choice { grid-column: 1 / -1; }
+.pen-form label,
+.pen-field { display: grid; gap: 5px; color: var(--pm-body); font-size: var(--pm-fs-hint); }
+.pen-form input,
+.pen-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--pm-line);
+  border-radius: var(--pm-r-sm);
+  background: var(--pm-card);
+  color: var(--pm-ink);
+  font: inherit;
+}
+.pen-choice { display: flex; gap: var(--pm-sp-3); }
+.pen-choice label { display: flex; grid-template-columns: auto 1fr; align-items: center; gap: 5px; }
+.pen-choice input { width: auto; }
+.pen-stage { margin-top: var(--pm-sp-3); padding-top: var(--pm-sp-3); border-top: 1px solid var(--pm-line-soft); }
+.pen-actions,
+.pen-upload { display: flex; align-items: center; gap: var(--pm-sp-2); margin-top: var(--pm-sp-2); }
+.cancellation { border-color: var(--pm-red-border); background: var(--pm-red-soft); }
+.compact { padding: 12px 16px; }
+.compact .pen-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 0; }
+@media (max-width: 900px) {
+  .pen-summary,
+  .pen-summary.details,
+  .pen-form { grid-template-columns: 1fr; }
+  .pen-package > header,
+  .pen-stage-head { flex-direction: column; }
+  .pen-statuses { justify-content: flex-start; }
+  .compact .pen-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 </style>
