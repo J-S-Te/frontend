@@ -1400,6 +1400,8 @@ const selectedServiceItems = computed(() => {
   return candidates.filter((item) => selectedServiceItemIDs.value.includes(item.id))
 })
 const selectedServiceItem = computed(() => selectedServiceItems.value[0] || null)
+const penetrationExpanded = ref(false)
+watch(() => selectedServiceItemIDs.value[0], () => { penetrationExpanded.value = false })
 const selectedItemCanAssign = computed(() => allocationCandidates.value
   .some((item) => item.id === selectedServiceItem.value?.id))
 const selectedServiceProject = computed(() => selectedServiceItem.value ? projectByID.value.get(selectedServiceItem.value.project_id) || null : null)
@@ -1809,6 +1811,56 @@ const lastUpdatedLabel = computed(() => {
   const latest = Math.max(lastUpdatedAt.value?.getTime() || 0, workflowUpdatedAt.value?.getTime() || 0)
   return latest ? formatBusinessDateTime(new Date(latest)) : '尚未加载'
 })
+const planningWindow = computed(() => {
+  const { plannedStart, plannedEnd } = operationForm.value
+  if (!plannedStart || !plannedEnd) return { error: '', duration: '' }
+  const start = Date.parse(datetimeLocalToInstant(plannedStart))
+  const end = Date.parse(datetimeLocalToInstant(plannedEnd))
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    return { error: '请填写有效的计划开始与结束时间', duration: '' }
+  }
+  if (end <= start) return { error: '计划结束时间必须晚于计划开始时间', duration: '' }
+  const minutes = (end - start) / 60000
+  const hours = Math.floor(minutes / 60)
+  const remainder = minutes % 60
+  return { error: '', duration: remainder ? `${hours} 小时 ${remainder} 分钟` : `${hours} 小时` }
+})
+const planningPersonnelWindowProblem = computed(() => operationForm.value.personnel.find(
+  (row) => Boolean(row.windowStart) !== Boolean(row.windowEnd)
+    || (row.windowStart && row.windowEnd && row.windowEnd < row.windowStart),
+))
+const planningCanSubmit = computed(() => Boolean(planningWindow.value.duration && !planningBlocked.value
+  && operationForm.value.personnel.length && !planningPersonnelWindowProblem.value))
+
+// 用途：显示实施计划行在当前服务项中的指派角色。
+// 参数：row 为计划人员行，编号可能来自人员或历史资质档案。
+// 返回值：当前指派角色的显示名称。
+function planPersonnelRole(row) {
+  const item = selectedServiceItem.value
+  const userID = capabilities.value.find((entry) =>
+    entry.resource_type === 'PERSON' && entry.resource_id === row.resourceID)?.user_id || row.resourceID
+  if (userID === item?.team_lead_id) return '团队负责人'
+  if (userID === item?.project_manager_id) return '项目经理'
+  return '实施工程师'
+}
+
+// 用途：使当前人员的使用时段重新跟随实施计划。
+// 参数：row 为当前服务项计划中要恢复为全程的人员行。
+// 返回值：无。
+function setPlanPersonnelFullTime(row) {
+  row.windowStartOverridden = false
+  row.windowEndOverridden = false
+  syncPlanPersonnelDates()
+}
+
+// 用途：用当前跟随的日期初始化该人员的自定义时段。
+// 参数：row 为当前服务项计划中要单独设置时段的人员行。
+// 返回值：无。
+function enablePlanPersonnelWindow(row) {
+  editPlanPersonnelDate(row, 'windowStart', row.windowStart)
+  editPlanPersonnelDate(row, 'windowEnd', row.windowEnd)
+}
+
 const serviceFlow = computed(() => [
   { key: '待分配', color: 'slate', count: allocationItems.value.length, route: 'allocation' },
   { key: '待实施', color: 'violet', count: preparationItems.value.length, route: 'preparation' },
@@ -3541,10 +3593,10 @@ async function runOperation(kind) {
       // 操作台用的是 div 而非 <form>，浏览器不会执行 required 校验，这里显式前置拦截。
       if (planningBlocked.value) { showToast(planningBlocked.value.reason); return }
       if (!form.plannedStart || !form.plannedEnd) { showToast('请填写计划开始与计划结束时间', 'warning'); return }
-      if (new Date(form.plannedEnd).getTime() <= new Date(form.plannedStart).getTime()) { showToast('计划结束时间必须晚于计划开始时间', 'warning'); return }
+      if (planningWindow.value.error) { showToast(planningWindow.value.error, 'warning'); return }
       const personRows = form.personnel
       if (!personRows.length) { showToast('请至少添加一名实施人员', 'warning'); return }
-      const windowProblem = form.personnel.find((row) => (row.windowStart && !row.windowEnd) || (!row.windowStart && row.windowEnd) || (row.windowStart && row.windowEnd && new Date(row.windowEnd) < new Date(row.windowStart)))
+      const windowProblem = planningPersonnelWindowProblem.value
       if (windowProblem) { showToast(`「${planResourceName(windowProblem)}」的使用时段不完整或结束早于开始`); return }
       if (selectedServiceItem.value?.test_mode === 'PENETRATION') {
         const compliance = [
@@ -5187,7 +5239,13 @@ onBeforeUnmount(() => {
                     </template>
                   </div>
                 </section>
-            <PenetrationWorkPackageCard v-if="activeSection !== 'allocation' && selectedServiceItem && isEmbeddedPenetrationItem(selectedServiceItem)" :item="selectedServiceItem" :session="session" :engineer-options="penetrationEngineerOptions" :resolve-engineer-name="personFallbackName" :auto-ensure="activeSection === 'planning'" @updated="updatePenetrationPackage" @notify="notifyFromPenetration" />
+            <section v-if="activeSection !== 'allocation' && selectedServiceItem && isEmbeddedPenetrationItem(selectedServiceItem)" class="pm-package-strip">
+              <button type="button" class="pm-link pm-package-toggle" :aria-expanded="penetrationExpanded"
+                @click="penetrationExpanded = !penetrationExpanded">
+                {{ penetrationExpanded ? '收起专项工作包' : '展开专项工作包' }}
+              </button>
+              <PenetrationWorkPackageCard :item="selectedServiceItem" :session="session" :engineer-options="penetrationEngineerOptions" :resolve-engineer-name="personFallbackName" :compact="!penetrationExpanded" :auto-ensure="activeSection === 'planning'" @updated="updatePenetrationPackage" @notify="notifyFromPenetration" />
+            </section>
             <div v-if="activeSection === 'allocation' && selectedServiceItems.length" class="pm-panel-actions">
               <button v-if="canManageDecomposition" type="button" class="pm-button" :disabled="saving" @click="returnSelectedToDecomposition()">退回拆解确认</button>
               <button v-if="canRevokeExecution" type="button" class="pm-button" :disabled="saving" @click="revokeSelectedAssignment('execution')">撤销执行团队</button>
@@ -5234,17 +5292,22 @@ onBeforeUnmount(() => {
                   <div class="pm-planning-window-fields">
                     <label>
                       <span>计划开始 <em>*</em></span>
-                      <input v-model.trim="operationForm.plannedStart" type="datetime-local" />
+                      <input v-model.trim="operationForm.plannedStart" type="datetime-local" :aria-invalid="Boolean(planningWindow.error)" />
                     </label>
                     <label>
                       <span>计划结束 <em>*</em></span>
-                      <input v-model.trim="operationForm.plannedEnd" type="datetime-local" />
+                      <input v-model.trim="operationForm.plannedEnd" type="datetime-local" :aria-invalid="Boolean(planningWindow.error)"
+                        :aria-describedby="planningWindow.error ? 'pm-planning-window-error' : undefined" />
                     </label>
                     <label>
                       <span>现场计划</span>
                       <textarea v-model.trim="operationForm.sitePlan" rows="3" placeholder="现场实施步骤和窗口" maxlength="5000"></textarea>
                     </label>
                   </div>
+                  <p v-if="planningWindow.error" id="pm-planning-window-error" class="pm-field-error" role="alert">
+                    {{ planningWindow.error }}
+                  </p>
+                  <p v-else-if="planningWindow.duration" class="pm-form-hint">计划时长 {{ planningWindow.duration }}</p>
                 </section>
                 <template v-if="selectedServiceItem.test_mode === 'PENETRATION'"><label><span>渗透测试专项计划 <em>*</em></span><textarea v-model.trim="operationForm.penetrationTestPlan" rows="3" maxlength="5000"></textarea></label><fieldset class="pm-compliant-fieldset"><legend>专项合规要素（授权 / 白名单 / 时间窗 / 应急 / 回滚）</legend><label><span>授权书编号 <em>*</em></span><input v-model.trim="operationForm.authDocNo" required placeholder="例如 AUTH-2026-001"  maxlength="128"/></label><label><span>授权生效 <em>*</em></span><input v-model.trim="operationForm.authStart" type="datetime-local" required /></label><label><span>授权截止 <em>*</em></span><input v-model.trim="operationForm.authEnd" type="datetime-local" required /></label><label><span>授权范围 <em>*</em></span><input v-model.trim="operationForm.authScope" required placeholder="例如 内网段 10.0.0.0/8"  maxlength="5000"/></label><label><span>计划测试范围 <em>*</em></span><input v-model.trim="operationForm.testScope" required placeholder="例如 关键业务系统 WEB 渗透"  maxlength="5000"/></label><label><span>测试时间窗 <em>*</em></span><input v-model.trim="operationForm.testWindow" required placeholder="例如 00:00-06:00"  maxlength="128"/></label><label><span>应急联系人 <em>*</em></span><input v-model.trim="operationForm.emergencyContact" required placeholder="姓名 + 电话"  maxlength="128"/></label><label><span>回滚方案 <em>*</em></span><textarea v-model.trim="operationForm.rollbackPlan" rows="3" required maxlength="5000"></textarea></label></fieldset></template>
                 <section class="pm-plan-resources">
@@ -5260,13 +5323,53 @@ onBeforeUnmount(() => {
                       <span>{{ planResourceName(candidate) }}</span>
                     </label>
                   </fieldset>
-                  <div class="pm-table-scroll"><table class="pm-table"><thead><tr><th scope="col">名称</th><th scope="col">规格 / 资质</th><th scope="col">有效期规则</th><th scope="col">使用时段</th><th scope="col">备注</th><th scope="col"></th></tr></thead><tbody><tr v-for="(row, index) in operationForm.personnel" :key="row.resourceID"><td>{{ planResourceName(row) }}</td><td><CodePills :codes="planResourceCodes(row)" /></td><td>{{ planResourceValidUntil(row) }}</td><td><div class="pm-plan-window">
-                  <input :value="row.windowStart" type="date" aria-label="使用时段开始"
-                    @input="editPlanPersonnelDate(row, 'windowStart', $event.target.value)" />
-                  <span>~</span>
-                  <input :value="row.windowEnd" type="date" aria-label="使用时段结束"
-                    @input="editPlanPersonnelDate(row, 'windowEnd', $event.target.value)" />
-                </div></td><td><input v-model.trim="row.note" placeholder="例如 备份"  maxlength="500"/></td><td><button type="button" class="pm-link danger" :disabled="saving || !canPlanImplementation" @click="removePlanPersonnel(index)">移除</button></td></tr><tr v-if="!operationForm.personnel.length"><td colspan="6" class="pm-empty-mini">请至少添加一名实施人员</td></tr></tbody></table></div></section>
+                  <div class="pm-table-scroll">
+                    <table class="pm-table">
+                      <thead><tr>
+                        <th scope="col">人员</th><th scope="col">规格 / 资质</th><th scope="col">使用时段</th>
+                        <th scope="col">备注</th><th scope="col">操作</th>
+                      </tr></thead>
+                      <tbody>
+                        <tr v-for="(row, index) in operationForm.personnel" :key="row.resourceID">
+                          <td>
+                            <b>{{ planResourceName(row) }}</b>
+                            <small class="pm-plan-personnel-detail">{{ planPersonnelRole(row) }}</small>
+                          </td>
+                          <td>
+                            <CodePills :codes="planResourceCodes(row)" />
+                            <small class="pm-plan-personnel-detail">{{ planResourceValidUntil(row) }}</small>
+                          </td>
+                          <td>
+                            <template v-if="row.windowStartOverridden || row.windowEndOverridden">
+                              <div class="pm-plan-window">
+                                <input :value="row.windowStart" type="date" aria-label="使用时段开始"
+                                  :disabled="saving || !canPlanImplementation"
+                                  @input="editPlanPersonnelDate(row, 'windowStart', $event.target.value)" />
+                                <span>~</span>
+                                <input :value="row.windowEnd" type="date" aria-label="使用时段结束"
+                                  :disabled="saving || !canPlanImplementation"
+                                  @input="editPlanPersonnelDate(row, 'windowEnd', $event.target.value)" />
+                              </div>
+                              <button type="button" class="pm-link" :disabled="saving || !canPlanImplementation"
+                                @click="setPlanPersonnelFullTime(row)">改为全程</button>
+                            </template>
+                            <template v-else>
+                              <span class="pm-badge neutral">全程</span>
+                              <button type="button" class="pm-link" :disabled="saving || !canPlanImplementation"
+                                @click="enablePlanPersonnelWindow(row)">设置时段</button>
+                            </template>
+                          </td>
+                          <td><input v-model.trim="row.note" placeholder="例如 备份" maxlength="500" /></td>
+                          <td><button type="button" class="pm-link danger" :disabled="saving || !canPlanImplementation"
+                            @click="removePlanPersonnel(index)">移除</button></td>
+                        </tr>
+                        <tr v-if="!operationForm.personnel.length">
+                          <td colspan="5" class="pm-empty-mini">请至少添加一名实施人员</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
               </template>
               <template v-else-if="activeSection === 'methods'"><div class="pm-review-state"><span>复核状态</span><b class="pm-badge" :class="statusTone(item && reportTechReviewLabel(item.tech_review_status))">{{ item && reportTechReviewLabel(item.tech_review_status) }}</b></div><p v-if="item?.tech_review_status === 'PENDING' && !focusedApprovalTask" class="pm-form-hint">申请人：{{ eventApplicantLabel(selectedMethodRequest) }}</p><template v-if="item && ['PENDING', 'REJECTED'].includes(item.tech_review_status)"><label><span>复核意见</span><textarea v-model.trim="operationForm.reviewComment" rows="3" placeholder="填写风险说明或驳回原因" maxlength="1000"></textarea></label><div v-if="canReviewSpecialMethod" class="pm-form-row"><button class="pm-button primary" :disabled="saving" @click="runOperation('special-approve')">通过复核</button><button class="pm-button" :disabled="saving" @click="runOperation('special-reject')">驳回复核</button></div></template><template v-else-if="item && item.tech_review_status === 'APPROVED'"><p class="pm-form-hint">{{ item.tech_review_comment || '已通过复核，可发布实施计划' }}<span v-if="item.tech_reviewed_at"> · {{ formatDateTime(item.tech_reviewed_at) }} · {{ item.tech_reviewed_by }} </span></p></template><template v-else-if="item && item.tech_review_status === 'PENDING'"><p class="pm-form-hint">等待技术总监复核特殊方法。</p></template></template>
               <template v-else-if="activeSection === 'preparation'">
@@ -5374,9 +5477,20 @@ onBeforeUnmount(() => {
               </div>
               <aside v-if="activeSection === 'planning' && selectedServiceItem"
                 class="pm-planning-rail" aria-label="发布检查与阶段动作">
-                <h3>计划发布</h3>
+                <h3>发布检查</h3>
+                <ul class="pm-planning-checks" aria-label="发布条件">
+                  <li>{{ planningBlocked?.reason || '前置步骤已完成' }}</li>
+                  <li v-if="planningWindow.error || !planningWindow.duration">
+                    {{ planningWindow.error || '请填写计划开始与结束时间' }}
+                  </li>
+                  <li v-if="!operationForm.personnel.length">请至少选择一名实施人员</li>
+                  <li v-if="planningPersonnelWindowProblem">
+                    {{ planResourceName(planningPersonnelWindowProblem) }}的使用时段不完整或顺序有误
+                  </li>
+                </ul>
                 <dl>
                   <div><dt>服务项状态</dt><dd>{{ serviceItemStatusBadges(selectedServiceItem)[0].label }}</dd></div>
+                  <div><dt>负责人</dt><dd>{{ selectedServiceOwner }}</dd></div>
                   <div>
                     <dt>计划开始</dt>
                     <dd>{{ formatBusinessDateTime(operationForm.plannedStart) || '未填写' }}</dd>
@@ -5387,7 +5501,10 @@ onBeforeUnmount(() => {
                   </div>
                   <div><dt>已选实施人员</dt><dd>{{ operationForm.personnel.length }} 人</dd></div>
                 </dl>
-                <button v-if="canPlanImplementation" class="pm-button primary" :disabled="saving || !!planningBlocked || !operationForm.personnel.length" :title="planningBlocked ? planningBlocked.reason : ''" @click="runOperation('planning')">发布实施计划</button>
+                <button v-if="canPlanImplementation" type="button" class="pm-button primary"
+                  :disabled="saving || !planningCanSubmit" @click="runOperation('planning')">
+                  {{ saving ? '发布中…' : '发布实施计划' }}
+                </button>
               </aside>
             </div>
           </section>

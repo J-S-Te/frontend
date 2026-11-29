@@ -2774,6 +2774,20 @@
   overflow-wrap: anywhere;
 }
 .pm-planning-rail > button { width: 100%; }
+.pm-planning-checks {
+  margin: 0 0 var(--pm-sp-3);
+  padding-inline-start: var(--pm-sp-4);
+  color: var(--pm-body);
+  font-size: var(--pm-fs-hint);
+}
+.pm-planning-checks li + li { margin-top: var(--pm-sp-1); }
+.pm-planning-window .pm-field-error {
+  margin: var(--pm-sp-2) 0 0;
+  color: var(--pm-red-text);
+}
+.pm-plan-personnel-detail { display: block; color: var(--pm-muted); font-size: var(--pm-fs-hint); }
+.pm-package-strip { min-width: 0; margin-block: var(--pm-sp-3); }
+.pm-package-toggle { margin-bottom: var(--pm-sp-2); }
 @media (min-width: 1440px) {
   .pm-operation-workspace--planning {
     grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(180px, 220px);

@@ -29,7 +29,6 @@ const COMPONENTS = [
   { name: '结算合同修订挂起面板', file: '../settlement/components/ContractRevisionHoldPanel.vue' },
   { name: '字典（指标口径）页', file: '../data_analysis/views/DictionaryView.vue' },
   { name: '范围变更面板', file: '../project_management/components/NativeScopeChangePanel.vue' },
-  { name: '渗透工作包卡片', file: '../project_management/components/PenetrationWorkPackageCard.vue' },
   { name: '检测类别导入弹窗', file: '../project_management/components/DetectionCategoryImportDialog.vue' },
   { name: '资质导入弹窗', file: '../project_management/components/QualificationImportDialog.vue' },
   { name: '项目创建弹窗', file: '../project_management/components/NativeProjectCreateDialog.vue' },
@@ -183,6 +182,14 @@ function darkRules(css) {
   }
   return rules
 }
+
+test('渗透工作包卡片的表面与文字随项目主题 token 切换', () => {
+  const file = '../project_management/components/PenetrationWorkPackageCard.vue'
+  const css = styleBlock(read(file), file)
+  assert.doesNotMatch(css, HEX)
+  assert.match(css, /\.pen-package\s*\{[^}]*background:\s*var\(--pm-card\)/)
+  assert.match(css, /\.pen-form textarea\s*\{[^}]*color:\s*var\(--pm-ink\)/)
+})
 
 for (const { name, file } of COMPONENTS) {
   test(`${name}：写死的浅色表面/描边/墨色在深色下都有同名覆盖，且只用 token`, () => {

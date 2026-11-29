@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
-import { effectScope, nextTick, ref, watch } from 'vue'
+import { computed, effectScope, nextTick, ref, watch } from 'vue'
 import { formatUserError } from '../../shared/utils/userError.js'
 import { formatBusinessDate } from '../../shared/utils/businessTime.js'
 import { attachStructuredContext } from '../../platform/shared/api/requestContext.js'
@@ -31,7 +31,7 @@ function workspace({ status = 200 } = {}) {
   let refreshes = 0
   const context = {
     createAuthorizationSnapshotReader, AUTHORIZATION_REFRESH_HEADERS,
-    ref, watch, FormData, Response, formatUserError, attachStructuredContext,
+    computed, ref, watch, FormData, Response, formatUserError, attachStructuredContext,
     normalizeAuthorizationSession, principalIdentityID, shouldStartSubsystemLogin,
     selectedServiceItem: ref(null), selectedServiceItems: ref([]),
     activeSection: ref('planning'),
@@ -57,6 +57,7 @@ function workspace({ status = 200 } = {}) {
   const scope = effectScope()
   scope.run(() => vm.runInNewContext([
     api, init,
+    section('const planningWindow = computed(', 'const serviceFlow = computed('),
     section('function fillOperationForm(item)', 'function updatePenetrationPackage('),
     section('function removePlanPersonnel(index)', 'function toggleServiceItem('),
     section('async function runOperation(kind)', 'async function revokeSelectedAssignment('),

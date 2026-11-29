@@ -488,6 +488,9 @@ function projectFixture(pathname, search, {
         team_lead_id: 'u-lead-1', project_manager_id: 'u-pm-1', engineer_ids: [engineer],
         status: personnelPlans.has(id) ? '待实施' : '待分配',
         implementation_plan: personnelPlans.get(id) || { site_plan: `历史现场计划 ${id}` },
+        ...(id === 'SI-PLAN-A' ? {
+          penetration_work_package: { decision_status: 'REQUIRED', execution_status: 'NOT_STARTED', version: 1 },
+        } : {}),
       }))
       return { items, total: items.length, page: 1, page_size: items.length, truncated: false }
     }
@@ -625,11 +628,16 @@ async function exerciseFieldReturn(page) {
   await page.getByRole('heading', { name: '实施准备', exact: true }).waitFor({ timeout: 5000 })
   await card().waitFor({ timeout: 5000 })
 }
-// 用途：在专项卡片按姓名和资质编号搜索目录中有能力但无岗位候选的合成人员。
+// 用途：在专项卡片搜索合格人员并留空保存授权信息。
 // 参数：page 为隔离项目页面。
 // 返回值：操作完成；搜索、选择或筛选断言失败时抛错。
 async function exercisePenetrationPersonnel(page) {
   await page.locator('.pm-picker-card').filter({ hasText: fieldReturnItemID }).click({ timeout: 5000 })
+  for (const name of ['授权书编号', '授权生效', '授权截止', '授权范围', '测试范围', '测试时间窗', '应急联系人', '回滚方案']) {
+    const field = page.getByLabel(name, { exact: true })
+    assert.equal(await field.inputValue(), '')
+    assert.equal(await field.getAttribute('required'), null)
+  }
   const selector = page.getByRole('combobox', { name: '选择渗透测试工程师' })
   await selector.click({ timeout: 5000 })
   const search = page.getByRole('searchbox', { name: '搜索用户名、姓名、资质编号或能力编码' })
@@ -651,9 +659,14 @@ async function exercisePenetrationPersonnel(page) {
   await search.fill('历史专项人员')
   await page.getByText('没有匹配的有效渗透测试人员', { exact: true }).waitFor({ timeout: 5000 })
   await search.press('Escape')
+  const workPackage = page.locator('.pen-package')
+  await workPackage.getByLabel('计划开始 *', { exact: true }).fill('2026-11-27T09:00')
+  await workPackage.getByLabel('计划结束 *', { exact: true }).fill('2026-11-27T18:00')
+  await workPackage.getByRole('button', { name: '保存专项计划' }).click()
+  await page.getByText('专项计划与授权信息已保存', { exact: true }).waitFor({ timeout: 3000 })
 }
 
-// 用途：验证计划发布区的位置、现场计划和同项目两个服务项独立的人员名单。
+// 用途：验证计划发布区、工作包折叠、日期和同项目两个服务项独立的人员名单。
 // 参数：page 为使用本机路由夹具的浏览器页面，published 为接口实际收到的各项名单。
 // 返回值：页面及两次请求均符合预期时兑现，任一断言失败时拒绝。
 async function exerciseIndependentPersonnel(page, published) {
@@ -663,6 +676,15 @@ async function exerciseIndependentPersonnel(page, published) {
   const publish = page.getByRole('button', { name: '发布实施计划', exact: true })
 
   await card('SI-PLAN-A').click()
+  const expand = page.getByRole('button', { name: '展开专项工作包' })
+  const collapse = page.getByRole('button', { name: '收起专项工作包' })
+  const authorization = page.getByRole('heading', { name: '专项计划与授权边界' })
+  assert.equal(await expand.getAttribute('aria-expanded'), 'false')
+  assert.equal(await authorization.count(), 0)
+  await expand.click()
+  assert.equal(await collapse.getAttribute('aria-expanded'), 'true')
+  await authorization.waitFor({ timeout: 3000 })
+  await collapse.click()
   const rail = page.getByRole('complementary', { name: '发布检查与阶段动作' })
   await rail.getByRole('button', { name: '发布实施计划', exact: true }).waitFor({ timeout: 3000 })
   assert.equal(await rail.getByText('待制定计划', { exact: true }).count(), 1)
@@ -679,18 +701,36 @@ async function exerciseIndependentPersonnel(page, published) {
   }
   for (const name of ['李伟', '张磊', '陈静']) assert.equal(await person(name).isChecked(), true)
   assert.equal(await person('赵磊').count(), 0)
+  const form = page.locator('.pm-operation-form')
+  await form.getByLabel('计划开始').fill('2026-11-27T09:00')
+  await form.getByLabel('计划结束').fill('2026-11-27T08:00')
+  assert.equal(await publish.isDisabled(), true)
+  await form.getByRole('alert').filter({ hasText: '计划结束时间必须晚于计划开始时间' }).waitFor({ timeout: 3000 })
+  await form.getByLabel('计划结束').fill('2026-11-28T18:00')
+  assert.equal(await publish.isEnabled(), true)
+  const engineerRow = form.getByRole('row', { name: /陈静/ })
+  await engineerRow.getByText('实施工程师', { exact: true }).waitFor({ timeout: 3000 })
+  await engineerRow.getByRole('button', { name: '设置时段' }).click()
+  await engineerRow.getByLabel('使用时段开始').fill('2026-11-28')
+  await engineerRow.getByRole('button', { name: '改为全程' }).click()
+  assert.equal(await engineerRow.getByText('全程', { exact: true }).count(), 1)
+  await engineerRow.getByRole('button', { name: '设置时段' }).click()
+  assert.equal(await engineerRow.getByLabel('使用时段开始').inputValue(), '2026-11-27')
+  await engineerRow.getByRole('button', { name: '改为全程' }).click()
   await person('陈静').uncheck()
   await person('张磊').uncheck()
   await person('李伟').uncheck()
   assert.equal(await publish.isDisabled(), true)
   await person('李伟').check()
 
+  await expand.click()
   await card('SI-PLAN-B').click()
   for (const name of ['李伟', '张磊', '赵磊']) assert.equal(await person(name).isChecked(), true)
   assert.equal(await person('陈静').count(), 0)
   await person('李伟').uncheck()
 
   await card('SI-PLAN-A').click()
+  assert.equal(await expand.getAttribute('aria-expanded'), 'false')
   assert.equal(await person('陈静').isChecked(), false)
   assert.equal(await person('张磊').isChecked(), false)
   await person('陈静').check()
@@ -702,7 +742,11 @@ async function exerciseIndependentPersonnel(page, published) {
       assert.equal(await person('赵磊').isChecked(), true)
     }
     await page.getByLabel('计划开始').fill('2026-11-27T09:00')
-    await page.getByLabel('计划结束').fill('2026-11-27T18:00')
+    await page.getByLabel('计划结束').fill('2026-11-28T18:00')
+    if (item.id === 'SI-PLAN-A') {
+      await engineerRow.getByRole('button', { name: '设置时段' }).click()
+      await engineerRow.getByLabel('使用时段开始').fill('2026-11-28')
+    }
     await rail.getByText('2026-11-27 09:00', { exact: true }).waitFor({ timeout: 3000 })
     await publish.click()
     await card(item.id).waitFor({ state: 'hidden' })
@@ -710,7 +754,8 @@ async function exerciseIndependentPersonnel(page, published) {
     assert.deepEqual(published.get(item.id)?.personnel.map((row) => row.resource_id), item.expected)
   }
   assert.equal(published.size, 2)
-  assert.deepEqual(published.get('SI-PLAN-A').personnel.map((row) => row.resource_id), ['u-lead-1', 'u-eng-1'])
+  assert.deepEqual(published.get('SI-PLAN-A').personnel.map((row) => row.window_start), ['2026-11-27', '2026-11-28'])
+  assert.deepEqual(published.get('SI-PLAN-B').personnel.map((row) => row.window_start), ['2026-11-27', '2026-11-27'])
 }
 // 用途：验证归档项只在历史表可查，既不进入队列，也不影响计数。
 // 参数：page 为报告工作台页面，onlyArchived 表示没有待处理项。
@@ -766,6 +811,7 @@ try {
         let fieldReturned = false
         let reportArchiveAccessLost = false
         let fieldReturnCalls = 0
+        let savedPenetrationPlan = null
         page.on('pageerror', error => errors.push(error.message))
         page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
         await page.route('**/*', async (route) => {
@@ -802,6 +848,13 @@ try {
             }
             personnelPlans.set(planCase.id, payload)
             return route.fulfill(jsonResponse({ status: '待实施' }))
+          }
+          if (penetrationPersonnel && route.request().method() === 'PUT'
+            && url.pathname === `/project_management/api/v1/service-items/${fieldReturnItemID}/penetration-work-package/plan`) {
+            savedPenetrationPlan = route.request().postDataJSON()
+            return route.fulfill(jsonResponse({
+              ...savedPenetrationPlan, decision_status: 'REQUIRED', execution_status: 'NOT_STARTED', version: 2,
+            }))
           }
           const data = url.pathname.startsWith('/project_management/api/v1')
             ? projectFixture(url.pathname, url.searchParams, {
@@ -860,7 +913,14 @@ try {
           await exerciseFieldReturn(page)
           if (fieldReturnCalls !== 1) errors.push('确认退回应当只发出一次业务请求')
         }
-        if (penetrationPersonnel) await exercisePenetrationPersonnel(page)
+        if (penetrationPersonnel) {
+          await exercisePenetrationPersonnel(page)
+          assert.deepEqual(savedPenetrationPlan.engineer_ids, ['u-pen-fixture'])
+          assert.equal(savedPenetrationPlan.expected_version, 1)
+          for (const field of ['auth_doc_no', 'auth_start', 'auth_end', 'auth_scope', 'test_scope', 'test_window', 'emergency_contact', 'rollback_plan']) {
+            assert.equal(savedPenetrationPlan[field], '')
+          }
+        }
         if (personnelPlans) await exerciseIndependentPersonnel(page, personnelPlans)
         if (reportHistoryCase) {
           await exerciseArchivedReportHistory(page, reportHistoryCase === 'reports-archived-only', async () => {
