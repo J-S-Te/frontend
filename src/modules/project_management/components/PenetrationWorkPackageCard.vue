@@ -23,9 +23,11 @@ const props = defineProps({
   resolveEngineerName: { type: Function, default: () => '历史指派人员' },
   autoEnsure: { type: Boolean, default: false },
   compact: { type: Boolean, default: false },
+  collapsed: { type: Boolean, default: false },
 })
 const emit = defineEmits(['updated', 'notify'])
 
+const readOnly = computed(() => props.compact || props.collapsed)
 const workPackage = ref(props.item?.penetration_work_package || null)
 const busy = ref(false)
 const draftConflict = ref(false)
@@ -296,18 +298,18 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
 </script>
 
 <template>
-  <article class="pen-package" :class="{ compact }">
+  <article class="pen-package" :class="{ compact: readOnly }">
     <header>
       <div><small>父服务项附属工作 · 不计入服务项与结算</small><h3>渗透测试专项</h3></div>
       <div class="pen-statuses"><span>{{ decisionLabel }}</span><span v-if="workPackage">{{ executionLabel }}</span><span v-if="workPackage">报告：{{ reportLabel }}</span></div>
     </header>
-    <p v-if="draftConflict" role="status">专项版本已变化，已保留当前输入。
+    <p v-if="!readOnly && draftConflict" role="status">专项版本已变化，已保留当前输入。
       <button class="pm-button" type="button" :disabled="busy" @click="resetPackageDraft">采用最新版本</button>
     </p>
 
     <div v-if="!workPackage" class="pen-empty">
       <p>{{ canManage ? '该历史等保服务项尚未建立专项记录，可按需建立。' : '专项将在项目经理进入实施计划时建立。' }}</p>
-      <button v-if="canManage && !compact" class="pm-button primary" type="button" :disabled="busy || draftConflict" @click="ensurePackage">建立专项工作包</button>
+      <button v-if="canManage && !readOnly" class="pm-button primary" type="button" :disabled="busy || draftConflict" @click="ensurePackage">建立专项工作包</button>
     </div>
 
     <template v-else>
@@ -319,7 +321,7 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
       </dl>
       <p v-if="workPackage.communication_summary" class="pen-note">沟通结论：{{ workPackage.communication_summary }}</p>
 
-      <section v-if="!compact && canManage && canChangeDecision && (workPackage.decision_status !== 'REQUIRED' || workPackage.execution_status === 'NOT_STARTED')" class="pen-form">
+      <section v-if="!readOnly && canManage && canChangeDecision && (workPackage.decision_status !== 'REQUIRED' || workPackage.execution_status === 'NOT_STARTED')" class="pen-form">
         <h4>{{ workPackage.decision_status === 'PENDING' ? '记录客户沟通结论' : '变更开展结论' }}</h4>
         <div class="pen-choice"><label><input v-model="decision.status" type="radio" value="REQUIRED" />开展</label><label><input v-model="decision.status" type="radio" value="NOT_REQUIRED" />不开展</label></div>
         <label><span>客户联系人 *</span><input v-model.trim="decision.customerContact"  maxlength="128"/></label>
@@ -329,9 +331,9 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
         <button class="pm-button primary" type="button" :disabled="busy || draftConflict" @click="submitDecision">保存沟通结论</button>
       </section>
 
-      <section v-if="!compact && workPackage.decision_status === 'REQUIRED'" class="pen-stage">
+      <section v-if="!collapsed && workPackage.decision_status === 'REQUIRED'" class="pen-stage">
         <div class="pen-stage-head"><h4>专项计划与授权边界</h4><span>{{ workPackage.auth_doc_no || '待补充授权' }}</span></div>
-        <div v-if="canManage && ['NOT_STARTED', 'CANCELLED'].includes(workPackage.execution_status)" class="pen-form">
+        <div v-if="!readOnly && canManage && ['NOT_STARTED', 'CANCELLED'].includes(workPackage.execution_status)" class="pen-form">
           <label><span>计划开始 *</span><input v-model="plan.plannedStart" type="datetime-local" /></label>
           <label><span>计划结束 *</span><input v-model="plan.plannedEnd" type="datetime-local" /></label>
           <div class="pen-field wide">
@@ -360,12 +362,12 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
           <div><dt>应急 / 回滚</dt><dd>{{ workPackage.emergency_contact || '待补充' }} / {{ workPackage.rollback_plan || '待补充' }}</dd></div>
         </dl>
 
-        <div v-if="!compact" class="pen-actions">
+        <div v-if="!readOnly" class="pen-actions">
           <button v-if="canExecute && workPackage.execution_status === 'NOT_STARTED'" class="pm-button primary" type="button" :disabled="busy || draftConflict" @click="execute('START')">开始测试</button>
           <button v-if="canExecute && workPackage.execution_status === 'IN_PROGRESS'" class="pm-button primary" type="button" :disabled="busy || draftConflict" @click="execute('COMPLETE')">确认测试完成</button>
         </div>
 
-        <div v-if="!compact && canManage && ['NOT_STARTED', 'IN_PROGRESS'].includes(workPackage.execution_status)" class="pen-form cancellation">
+        <div v-if="!readOnly && canManage && ['NOT_STARTED', 'IN_PROGRESS'].includes(workPackage.execution_status)" class="pen-form cancellation">
           <h4>取消专项并归入不开展</h4>
           <label><span>客户联系人 *</span><input v-model.trim="cancellation.customerContact"  maxlength="128"/></label>
           <label><span>沟通时间 *</span><input v-model="cancellation.communicatedAt" type="datetime-local" /></label>
@@ -375,7 +377,7 @@ watch(() => [props.item?.id, props.item?.penetration_work_package || null], ([it
         </div>
       </section>
 
-      <section v-if="!compact && workPackage.execution_status === 'COMPLETED'" class="pen-stage">
+      <section v-if="!readOnly && workPackage.execution_status === 'COMPLETED'" class="pen-stage">
         <div class="pen-stage-head"><h4>独立专项报告</h4><span>R{{ workPackage.report_revision }}</span></div>
         <div v-if="workPackage.report_status === 'DRAFTING' && permissionSet.has('project.report.prepare')" class="pen-upload">
           <input type="file" accept="application/pdf" @change="reportFile = $event.target.files?.[0] || null; pendingReportArtifact = null" />

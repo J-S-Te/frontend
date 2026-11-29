@@ -1825,10 +1825,15 @@ const planningWindow = computed(() => {
   const remainder = minutes % 60
   return { error: '', duration: remainder ? `${hours} 小时 ${remainder} 分钟` : `${hours} 小时` }
 })
-const planningPersonnelWindowProblem = computed(() => operationForm.value.personnel.find(
-  (row) => Boolean(row.windowStart) !== Boolean(row.windowEnd)
-    || (row.windowStart && row.windowEnd && row.windowEnd < row.windowStart),
-))
+const planningPersonnelWindowProblem = computed(() => {
+  const { plannedStart, plannedEnd, personnel } = operationForm.value
+  const firstDay = plannedStart.slice(0, 10)
+  const lastDay = plannedEnd.slice(0, 10)
+  return personnel.find((row) => Boolean(row.windowStart) !== Boolean(row.windowEnd)
+    || (row.windowStart && row.windowEnd && (row.windowEnd < row.windowStart
+      || (firstDay && row.windowStart < firstDay)
+      || (lastDay && row.windowEnd > lastDay))))
+})
 const planningCanSubmit = computed(() => Boolean(planningWindow.value.duration && !planningBlocked.value
   && operationForm.value.personnel.length && !planningPersonnelWindowProblem.value))
 
@@ -3597,7 +3602,7 @@ async function runOperation(kind) {
       const personRows = form.personnel
       if (!personRows.length) { showToast('请至少添加一名实施人员', 'warning'); return }
       const windowProblem = planningPersonnelWindowProblem.value
-      if (windowProblem) { showToast(`「${planResourceName(windowProblem)}」的使用时段不完整或结束早于开始`); return }
+      if (windowProblem) { showToast(`「${planResourceName(windowProblem)}」的使用时段不完整、顺序有误或超出计划窗口`); return }
       if (selectedServiceItem.value?.test_mode === 'PENETRATION') {
         const compliance = [
           [form.penetrationTestPlan, '渗透测试专项计划'], [form.authDocNo, '授权书编号'],
@@ -5244,7 +5249,7 @@ onBeforeUnmount(() => {
                 @click="penetrationExpanded = !penetrationExpanded">
                 {{ penetrationExpanded ? '收起专项工作包' : '展开专项工作包' }}
               </button>
-              <PenetrationWorkPackageCard :item="selectedServiceItem" :session="session" :engineer-options="penetrationEngineerOptions" :resolve-engineer-name="personFallbackName" :compact="!penetrationExpanded" :auto-ensure="activeSection === 'planning'" @updated="updatePenetrationPackage" @notify="notifyFromPenetration" />
+              <PenetrationWorkPackageCard :item="selectedServiceItem" :session="session" :engineer-options="penetrationEngineerOptions" :resolve-engineer-name="personFallbackName" :collapsed="!penetrationExpanded" :auto-ensure="activeSection === 'planning'" @updated="updatePenetrationPackage" @notify="notifyFromPenetration" />
             </section>
             <div v-if="activeSection === 'allocation' && selectedServiceItems.length" class="pm-panel-actions">
               <button v-if="canManageDecomposition" type="button" class="pm-button" :disabled="saving" @click="returnSelectedToDecomposition()">退回拆解确认</button>
@@ -5485,7 +5490,7 @@ onBeforeUnmount(() => {
                   </li>
                   <li v-if="!operationForm.personnel.length">请至少选择一名实施人员</li>
                   <li v-if="planningPersonnelWindowProblem">
-                    {{ planResourceName(planningPersonnelWindowProblem) }}的使用时段不完整或顺序有误
+                    {{ planResourceName(planningPersonnelWindowProblem) }}的使用时段不完整、顺序有误或超出计划窗口
                   </li>
                 </ul>
                 <dl>

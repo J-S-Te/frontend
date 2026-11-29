@@ -25,6 +25,7 @@ const cases = [
   { key: 'monitoring', section: 'monitoring' },
   { key: 'projects', section: 'projects' },
   { key: 'project-detail', section: 'project_detail', query: { project: 'PJ-2026-0823' } },
+  { key: 'project-detail-penetration-summary', section: 'project_detail', query: { project: 'PJ-2026-0823', tab: 'plan' } },
   { key: 'decomposition', section: 'decomposition' },
   { key: 'decomposition-long-text', section: 'decomposition' },
   { key: 'allocation', section: 'allocation' },
@@ -436,7 +437,7 @@ function jsonResponse(value) {
 // 返回值：匹配的模拟响应，未覆盖的只读路径返回空集合。
 function projectFixture(pathname, search, {
   longDecomposition, fieldReturned, penetrationPersonnel, personnelPlans, reportHistoryCase,
-  reportArchiveAccessLost,
+  reportArchiveAccessLost, penetrationDetail,
 }) {
   const path = pathname.slice('/project_management/api/v1'.length)
   if (path === '/auth/me') {
@@ -496,6 +497,15 @@ function projectFixture(pathname, search, {
     }
     const items = longDecomposition ? longDecompositionItems : serviceItems.map((item) => {
       if (item.id !== fieldReturnItemID) return item
+      if (penetrationDetail) return {
+        ...item,
+        penetration_work_package: {
+          decision_status: 'REQUIRED', execution_status: 'IN_PROGRESS', version: 3,
+          engineer_ids: [session.user_id],
+          planned_start: '2026-11-27T01:00:00Z', planned_end: '2026-11-27T09:00:00Z',
+          auth_scope: '合成授权范围', test_scope: '合成测试范围',
+        },
+      }
       if (penetrationPersonnel) return {
         ...item, project_manager_id: session.user_id,
         penetration_work_package: {
@@ -711,6 +721,9 @@ async function exerciseIndependentPersonnel(page, published) {
   const engineerRow = form.getByRole('row', { name: /陈静/ })
   await engineerRow.getByText('实施工程师', { exact: true }).waitFor({ timeout: 3000 })
   await engineerRow.getByRole('button', { name: '设置时段' }).click()
+  await engineerRow.getByLabel('使用时段开始').fill('2026-11-26')
+  assert.equal(await publish.isDisabled(), true)
+  assert.equal(await rail.getByText(/使用时段.*超出计划窗口/).isVisible(), true)
   await engineerRow.getByLabel('使用时段开始').fill('2026-11-28')
   await engineerRow.getByRole('button', { name: '改为全程' }).click()
   assert.equal(await engineerRow.getByText('全程', { exact: true }).count(), 1)
@@ -807,6 +820,7 @@ try {
         const fieldReturnCase = item.key === 'implementation-field-return'
         const personnelPlans = item.key === 'planning-independent-personnel' ? new Map() : null
         const penetrationPersonnel = item.key === 'penetration-personnel'
+        const penetrationDetail = item.key === 'project-detail-penetration-summary'
         const reportHistoryCase = item.key.startsWith('reports-archived-') ? item.key : ''
         let fieldReturned = false
         let reportArchiveAccessLost = false
@@ -859,7 +873,7 @@ try {
           const data = url.pathname.startsWith('/project_management/api/v1')
             ? projectFixture(url.pathname, url.searchParams, {
               longDecomposition, fieldReturned, penetrationPersonnel, personnelPlans, reportHistoryCase,
-              reportArchiveAccessLost,
+              reportArchiveAccessLost, penetrationDetail,
             })
             : platformFixture(url.pathname, url.searchParams)
           return route.fulfill(jsonResponse(data))
@@ -912,6 +926,13 @@ try {
         if (fieldReturnCase) {
           await exerciseFieldReturn(page)
           if (fieldReturnCalls !== 1) errors.push('确认退回应当只发出一次业务请求')
+        }
+        if (penetrationDetail) {
+          const card = page.locator('.pen-package').filter({ hasText: '合成授权范围' })
+          await card.getByRole('heading', { name: '专项计划与授权边界' }).waitFor({ timeout: 3000 })
+          assert.equal(await card.getByText('合成测试范围', { exact: true }).isVisible(), true)
+          assert.equal(await card.getByRole('button', { name: '保存专项计划' }).count(), 0)
+          assert.equal(await card.getByRole('button', { name: '确认测试完成' }).count(), 0)
         }
         if (penetrationPersonnel) {
           await exercisePenetrationPersonnel(page)
