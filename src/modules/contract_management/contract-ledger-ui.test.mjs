@@ -357,7 +357,7 @@ test('台账 page 参数经 useUrlFilterState 恢复与回写，筛选参数不�
   const type = ref('')
   const page = ref(1)
   const restores = []
-  useUrlFilterState({
+  const { flush } = useUrlFilterState({
     route,
     router,
     fields: { keyword, status, type, page },
@@ -373,6 +373,8 @@ test('台账 page 参数经 useUrlFilterState 恢复与回写，筛选参数不�
 
   page.value = 2
   await nextTick()
+  // URL 回写已改为合并窗口（逐键输入不再每键导航）：测试显式 flush。
+  flush()
   assert.deepEqual(router.last.query, { keyword: '示例', status: '已过期', page: '2' })
 
   route.query = { keyword: '示例', status: '已过期', page: '1' }
@@ -390,7 +392,7 @@ test('「未过期」经 URL 往返（status=未过期&page=2）并下发 expire
   const status = ref('')
   const page = ref(1)
   const restores = []
-  useUrlFilterState({
+  const { flush } = useUrlFilterState({
     route,
     router,
     fields: { status, page },
@@ -411,6 +413,7 @@ test('「未过期」经 URL 往返（status=未过期&page=2）并下发 expire
   // 再次翻页时 URL 仍回写为同一个标签，复制链接可重开同一筛选与页码。
   page.value = 3
   await nextTick()
+  flush()
   assert.deepEqual(router.last.query, { status: '未过期', page: '3' })
 })
 
