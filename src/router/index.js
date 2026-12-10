@@ -55,10 +55,13 @@ function subsystemAccessFailure(error, to) {
 
 const router = createRouter({
   history: createWebHistory(),
-  // scrollBehavior 在导航后恢复页面顶部。
-  // 参数：无。
-  // 返回值：页面顶部滚动位置。
-  scrollBehavior() {
+  // scrollBehavior 在跨页导航后恢复页面顶部；同路径的查询串变化（筛选 / 搜索词同步 URL）
+  // 不得回顶，否则逐键输入时列表会被反复拉回第一屏，表现为闪烁与光标丢失。
+  // 参数：to 为目标路由；from 为来源路由；savedPosition 为浏览器前进后退的恢复位置。
+  // 返回值：目标滚动位置；false 表示保持当前位置不动。
+  scrollBehavior(to, from, savedPosition) {
+    if (savedPosition) return savedPosition
+    if (to.path === from.path) return false
     return { top: 0 }
   },
   routes: [
