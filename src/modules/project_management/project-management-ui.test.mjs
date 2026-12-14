@@ -1163,7 +1163,13 @@ test('每个写操作入口都按服务端同款权限码门控', () => {
   assert.match(source, />现场测评结束<\/button>/)
   assert.match(source, /v-if="canReportDeviation" class="pm-button primary" :disabled="saving" @click="runOperation\('exception-report'\)"/)
   assert.match(source, /v-if="canReviewDeviation" class="pm-button" :disabled="saving" @click="runOperation\('exception-review'\)"/)
-  assert.match(source, /v-if="canReviewSpecialMethod" class="pm-form-row"/)
+  // 复核按钮改为常显、无权限置灰：整块隐藏会让用户误判为“系统没有审批入口”。
+  assert.match(source, /class="pm-form-row"><button class="pm-button primary" :disabled="saving || !canReviewSpecialMethod" @click="runOperation('special-approve')"/)
+  assert.match(source, /class="pm-button" :disabled="saving || !canReviewSpecialMethod" @click="runOperation('special-reject')"/)
+  // 回归：复核详情必须绑定 selectedServiceItem，引用未定义的 item 会导致整块不渲染。
+  assert.ok(!source.includes('statusTone(item && reportTechReviewLabel'), '复核状态不得再引用未定义的 item')
+  assert.ok(source.includes('请先在左侧「服务项队列」选择一条待复核服务项'), '缺少未选中时的引导提示')
+  assert.ok(source.includes('watch([activeSection, methodItems]'), '缺少进入节点时默认选中队列首条的逻辑')
   assert.match(source, /v-if="canManageResource && item\.resource_type === 'PERSON'" class="pm-link" @click="openCapabilityDialog\(item\)"/)
   assert.match(source, /v-(?:if|else-if)="canManageActiveConfig" class="pm-switch"/)
   // 主报告暂由指派项目经理凭编制权限手动维护；真实审核留在独立面板。
@@ -1603,7 +1609,7 @@ test('状态字段统一为语义化胶囊标签（statusTone 单一映射）', 
   assert.match(source, /:class="statusTone\(item\.identity_status\)"/)
   // 纯文本状态（操作台当前项 / 复核状态 / 当前报告阶段）收口为胶囊。
   assert.match(source, /v-for="badge in serviceItemStatusBadges\(selectedServiceItem\)"/)
-  assert.match(source, /<b class="pm-badge" :class="statusTone\(item && reportTechReviewLabel\(item\.tech_review_status\)\)"/)
+  assert.match(source, /<b class="pm-badge" :class="statusTone\(selectedServiceItem && reportTechReviewLabel\(selectedServiceItem\.tech_review_status\)\)"/)
   assert.match(source, /<b class="pm-badge" :class="selectedReportStage\.tone"/)
   // 修复未定义的 warning 色调：设备在位改 amber，使用范围改关注，CSS 提供兼容别名。
   assert.match(equipmentPanelSource, /item\.presence === 'OUT_OF_COMPANY' \? 'amber' : 'normal'/)
