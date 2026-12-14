@@ -30,14 +30,16 @@ test('幂等键对同一文件同一选择稳定，换文件或改选行即变�
   assert.match(importIdempotencyKey(), /^pm-import-import-[0-9a-f]{16}$/)
 })
 
-test('确认弹窗用当前文件与选中行生成键，三个导入 API 都发送 Idempotency-Key', () => {
+test('确认弹窗用当前文件与选中行生成键，四个导入 API 都发送 Idempotency-Key', () => {
   assert.match(qualification, /importIdempotencyKey\(\{ scope: isEquipment\.value \? 'equipment' : 'capability', file: file\.value, selectedRows: rows \}\)/)
   assert.match(qualification, /importEquipment\(file\.value, rows, key\)/)
   assert.match(qualification, /importCapabilities\(file\.value, 'PERSON', rows, key\)/)
   assert.match(detection, /importIdempotencyKey\(\{ scope: 'detection-category', file: file\.value, selectedRows: rows \}\)/)
   assert.match(detection, /importDetectionCategories\(file\.value, rows, key\)/)
+  // 历史项目导入同样必须带幂等键：它一次写入多个项目与服务项，重复提交代价更高。
+  assert.match(api, /export function importHistoricalProjects\(formData, idempotencyKey = ''\) \{\n  return request\('\/history-import\/commit', \{ method: 'POST', body: formData, headers: importIdempotencyHeaders\(idempotencyKey\) \}\)/)
   const calls = [...api.matchAll(/headers: importIdempotencyHeaders\(idempotencyKey\)/g)]
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 4)
   assert.match(api, /'Idempotency-Key': key/)
   // 没有键时不发送空头：让服务端按 400 失败关闭，而不是冒充一个有效键。
   assert.match(api, /return key \? \{ 'Idempotency-Key': key \} : \{\}/)
@@ -46,4 +48,5 @@ test('确认弹窗用当前文件与选中行生成键，三个导入 API 都发
   assert.match(api, /request\('\/capabilities\/import\/preview', \{ method: 'POST', body: formData \}\)/)
   assert.match(api, /request\('\/equipment\/import\/preview', \{ method: 'POST', body: formData \}\)/)
   assert.match(api, /request\('\/detection-categories\/import\/preview', \{ method: 'POST', body: formData \}\)/)
+  assert.match(api, /request\('\/history-import\/preview', \{ method: 'POST', body: formData \}\)/)
 })

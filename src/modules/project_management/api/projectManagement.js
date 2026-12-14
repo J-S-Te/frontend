@@ -1472,3 +1472,38 @@ export function postMetricUsageBatch(payload) {
 export function getCurrentMetricReportReviews(itemID) {
  return request(`/service-items/${encodeURIComponent(itemID)}/report-reviews/current`)
 }
+
+// 用途：读取历史项目导入的两张 CSV 模板文本。
+// 参数：无。
+// 返回值：{ projects_csv, service_items_csv } 模板内容；失败由统一请求错误抛出。
+export function fetchHistoricalImportTemplate() {
+  return request('/history-import/template')
+}
+
+// 用途：只读预检整批历史项目，不落库。
+// 参数：formData 需包含 projects 与 service_items 两个 CSV 文件。
+// 返回值：逐项目结论与统计（total/valid/invalid/rows）。
+export function previewHistoricalImport(formData) {
+  return request('/history-import/preview', { method: 'POST', body: formData })
+}
+
+// 用途：确认导入整批历史项目。
+// 参数：formData 同预检；idempotencyKey 由两张文件推导的稳定键。
+// 返回值：{ imported, skipped, errors, rows } 导入结果。
+export function importHistoricalProjects(formData, idempotencyKey = '') {
+  return request('/history-import/commit', { method: 'POST', body: formData, headers: importIdempotencyHeaders(idempotencyKey) })
+}
+
+// 用途：读取历史导入批次列表。
+// 参数：无。
+// 返回值：批次摘要数组。
+export function listHistoricalImportBatches() {
+  return request('/history-import/batches')
+}
+
+// 用途：读取单个历史导入批次及其项目映射。
+// 参数：batchID 为批次号。
+// 返回值：{ batch, items } 批次详情。
+export function getHistoricalImportBatch(batchID) {
+  return request(`/history-import/batches/${encodeURIComponent(batchID)}`)
+}

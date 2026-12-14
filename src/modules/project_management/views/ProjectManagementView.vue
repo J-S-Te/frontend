@@ -65,6 +65,7 @@ import ProjectApprovalInbox from '@/modules/project_management/components/Projec
 import QualificationImportDialog from '@/modules/project_management/components/QualificationImportDialog.vue'
 import DetectionCategoryImportDialog from '@/modules/project_management/components/DetectionCategoryImportDialog.vue'
 import NativeProjectCreateDialog from '@/modules/project_management/components/NativeProjectCreateDialog.vue'
+import HistoricalProjectImportDialog from '@/modules/project_management/components/HistoricalProjectImportDialog.vue'
 import ReimbursementSpendPanel from '@/modules/project_management/components/ReimbursementSpendPanel.vue'
 import ProjectArchiveDirectory from '../components/ProjectArchiveDirectory.vue'
 import ReportReviewFactsPanel from '../components/ReportReviewFactsPanel.vue'
@@ -402,6 +403,7 @@ useUrlFilterState({
 const selectedRows = ref([])
 const createOpen = ref(false)
 const nativeCreateOpen = ref(false)
+const historicalImportOpen = ref(false)
 const nativeScopeProjectID = ref('')
 const nativeScopeLocked = ref(false)
 const {
@@ -1632,6 +1634,7 @@ const canReadProjectSourceCapabilities = computed(() =>
   canReadNativeProjectScope.value || canCreateProject.value)
 const {
   nativeEnabled: nativeProjectEnabled,
+  historicalImportEnabled: historicalProjectImportEnabled,
   error: projectCreationCapabilityError,
   refresh: refreshProjectCreationCapabilities,
 } = useProjectCreationCapabilities({
@@ -1639,9 +1642,18 @@ const {
   session,
   loader: getProjectCreationCapabilities,
 })
-watch([canCreateProject, nativeProjectEnabled], ([allowed, enabled]) => {
+watch([canCreateProject, nativeProjectEnabled, historicalProjectImportEnabled], ([allowed, enabled, historicalOn]) => {
   if (!allowed || !enabled) nativeCreateOpen.value = false
+  if (!allowed || !historicalOn) historicalImportOpen.value = false
 })
+
+// 用途：历史导入完成后收起向导并刷新工作区，让新项目立刻出现在列表。
+// 参数：无。
+// 返回值：异步刷新；失败不覆盖已成功的导入结果。
+function onHistoricalImportCompleted() {
+  historicalImportOpen.value = false
+  void loadWorkspace({ reportError: false })
+}
 
 // 用途：接收已成功保存的原生项目并刷新工作区，不重复发起建项。
 // 参数：project为服务端返回的新建或幂等重放项目。
@@ -4480,7 +4492,7 @@ onBeforeUnmount(() => {
           <template #actions>
             <button v-if="!['notifications', 'approvals'].includes(activeSection)" class="pm-button" :disabled="loading || refreshing" @click="refreshWorkspace"><ConsoleIcon name="reset" />{{ loading ? '加载中' : (refreshing ? '同步中' : '刷新') }}</button><span v-if="refreshing" class="pm-sync-status" role="status">正在同步最新状态…</span>
             <button v-if="activeSection === 'projects'" class="pm-button" @click="exportProjects"><ConsoleIcon name="export" />导出</button>
-            <button v-if="activeSection === 'projects' && canCreateProject && nativeProjectEnabled" class="pm-button" @click="nativeCreateOpen = true">＋ 原生委托项目</button>
+            <button v-if="activeSection === 'projects' && canCreateProject && nativeProjectEnabled" class="pm-button" @click="nativeCreateOpen = true">＋ 原生委托项目</button><button v-if="activeSection === 'projects' && canCreateProject && historicalProjectImportEnabled" class="pm-button" @click="historicalImportOpen = true">＋ 导入历史项目</button>
             <button v-if="canManageActiveConfig && isVisibleConfigSection" class="pm-button primary" @click="openConfigCreate">{{ isStandardChangeSection ? '＋ 登记标准变更' : '＋ 新建规则' }}</button><button v-if="activeSection === 'projects' && canCreateProject" class="pm-button primary" @click="openCreateProject">＋ 新建项目</button>
             <button v-if="activeSection === 'decomposition' && canConfirmDecomposition" class="pm-button primary" :disabled="saving || !canConfirmCurrentDecomposition" @click="confirmDecomposition">{{ saving ? '提交中…' : '确认拆解' }}</button><button v-if="activeSection === 'decomposition' && canManageDecomposition" type="button" class="pm-button" :disabled="saving || !decompositionProject" @click="openDecompositionAdjust">调整拆解</button><button v-if="activeSection === 'decomposition' && decompositionSupplementClosure.allowed" type="button" class="pm-button" :disabled="saving || closureSaving || closureLoading || !decompositionProject" @click="openSupplementClosure(decompositionProject)">{{ closureLoading ? '读取中…' : '补充协议关账' }}</button>
           </template>
@@ -4707,7 +4719,7 @@ onBeforeUnmount(() => {
                 <b class="ui-record-name" :title="`${project.name?.trim() || '未提供项目名称'} · ${projectSystemsByProject.get(project.id) || '暂无可见系统名称'}`">
                   {{ `${project.name?.trim() || '未提供项目名称'} · ${projectSystemsByProject.get(project.id) || '暂无可见系统名称'}` }}
                 </b>
-                <small class="pm-service-code mono">合同编号：{{ project.contract || '—' }}</small>
+                <small class="pm-service-code mono">{{ project.source_kind === 'HISTORICAL' ? `历史导入 · ${project.historical_mode || '—'}` : `合同编号：${project.contract || '—'}` }}</small>
               </td><td data-label="服务项">{{ project.services }}</td><td data-label="检测类别">{{ project.category }}</td><td data-label="团队 / 项目经理"><b>团队负责人：{{ projectAssignmentPeople(project.id).teamLeads }}</b><span class="pm-cell-sub">项目经理：{{ projectAssignmentPeople(project.id).projectManagers }}</span></td><td data-label="状态"><span class="pm-badge-stack"><span class="pm-badge" :class="statusTone(project.status)">{{ project.status }}</span><span v-if="projectReportStageLabel(project)" class="pm-badge" :class="statusTone(project.report_stage)">报告编制 · {{ projectReportStageLabel(project) }}</span></span></td><td data-label="交付进度"><ProgressCell :percent="project.progress" /></td><td data-label="计划完成" :class="{ 'pm-text-danger': project.due.includes('超期') }">{{ project.due }}</td><td class="pm-card-action" data-label="操作"><button class="pm-link" @click="openProject(project)">详情</button></td></tr>
               <tr v-if="!pagedProjects.length"><td colspan="10">
                 <ListState
@@ -4778,6 +4790,7 @@ onBeforeUnmount(() => {
                 <div><dt>负责团队</dt><dd>{{ detailProject.team || '—' }}</dd></div>
                 <div><dt>项目经理</dt><dd>{{ detailProject.manager || '待指派' }}</dd></div>
                 <div><dt>计划完成</dt><dd>{{ detailProject.due || '待排期' }}</dd></div>
+                <div v-if="detailProject.source_kind === 'HISTORICAL'"><dt>项目来源</dt><dd>历史导入 · {{ detailProject.historical_mode || '—' }}</dd></div>
                 <div><dt>盖章合同</dt><dd><span class="pm-badge" :class="stampedContractStateByProject.get(detailProject.id) === false ? '风险' : 'normal'">{{ stampedContractStateByProject.get(detailProject.id) === false ? '未上传' : '已上传' }}</span></dd></div>
                 <div><dt>最近更新</dt><dd>{{ formatDateTime(detailProject.updated_at) }}</dd></div>
               </dl>
@@ -5566,6 +5579,7 @@ onBeforeUnmount(() => {
     </div>
     <QualificationImportDialog v-if="qualificationImportOpen && canManageResource" :code-options="capabilityCodeOptions('PERSON').map((option) => ({ value: option.code, label: option.name }))" @close="qualificationImportOpen = false" @completed="importQualificationFile" />
     <QualificationImportDialog v-if="equipmentImportOpen && canManageDevice" resource-type="EQUIPMENT" :code-options="capabilityCodeOptions('EQUIPMENT').map((option) => ({ value: option.code, label: option.name }))" @close="equipmentImportOpen = false" @completed="importEquipmentFile" />
+    <HistoricalProjectImportDialog v-if="historicalImportOpen" @close="historicalImportOpen = false" @completed="onHistoricalImportCompleted" />
     <DetectionCategoryImportDialog v-if="detectionCategoryImportOpen && canManageRules" :code-options="capabilityCodeOptions('PERSON').map((option) => ({ value: option.code, label: option.name }))" @close="detectionCategoryImportOpen = false" @completed="importDetectionCategoryFile" />
 
     <Transition name="pm-drawer">
