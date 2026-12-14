@@ -114,8 +114,8 @@ test('检测标准变更评估是唯一业务入口，不再与规则配置中�
 
 test('项目管理的弹层与菜单支持一致的 Esc 关闭逻辑，保存中不会被误关闭', () => {
   assert.match(source, /function closeActiveOverlay\(\)/)
-  // 原生委托建项与三个导入弹窗也必须进入统一 Esc 关闭链路；否则遮罩会截断后续点击。
-  for (const state of ['nativeCreateOpen', 'qualificationImportOpen', 'equipmentImportOpen', 'detectionCategoryImportOpen']) {
+  // 原生委托建项、历史项目导入 / 批次管理 / 更正表单与三个导入弹窗也必须进入统一 Esc 关闭链路；否则遮罩会截断后续点击。
+  for (const state of ['nativeCreateOpen', 'historicalImportOpen', 'historicalBatchOpen', 'historicalReviseOpen', 'qualificationImportOpen', 'equipmentImportOpen', 'detectionCategoryImportOpen']) {
     assert.match(source, new RegExp(`if \\(${state}\\.value\\) \\{ ${state}\\.value = false; return true \\}`), state)
   }
   assert.match(source, /if \(saving\.value\) return/)
@@ -1111,7 +1111,7 @@ test('项目表提供真实分页控件', () => {
   assert.match(source, /const pagedProjects = computed/)
   assert.match(source, /v-for="project in pagedProjects"/)
   // 筛选变化后回到第一页，避免停在越界页码看到空表。
-  assert.match(source, /watch\(\[keyword, statusFilter, categoryFilter, teamFilter, projectCardFilter\], \(\) => \{ projectPage\.value = 1 \}\)/)
+  assert.match(source, /watch\(\[keyword, statusFilter, categoryFilter, teamFilter, projectCardFilter, sourceKindFilter\], \(\) => \{ projectPage\.value = 1 \}\)/)
   // 上一页 / 下一页的禁用语义由统一分页条保证（shared/pagination-bar.test.mjs），
   // 项目表侧只保留「同源于 projectPage / filteredProjects / projectPageSize」的契约。
   assert.match(source, /<PaginationBar label="项目列表分页" :page="projectPage" :total="filteredProjects\.length" :page-size="projectPageSize"[^>]*@change="gotoProjectPage"/)

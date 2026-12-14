@@ -1507,3 +1507,17 @@ export function listHistoricalImportBatches() {
 export function getHistoricalImportBatch(batchID) {
   return request(`/history-import/batches/${encodeURIComponent(batchID)}`)
 }
+
+// 用途：撤销一次历史导入批次。
+// 参数：batchID 为批次号；服务端拒绝已撤销批次及已有后续业务记录的项目。
+// 返回值：{ batch_id, reverted_projects, reverted_items } 撤销统计。
+export function revertHistoricalImportBatch(batchID) {
+  return request(`/history-import/batches/${encodeURIComponent(batchID)}/revert`, { method: 'POST' })
+}
+
+// 用途：更正历史项目的描述性字段，不改状态、服务项与合同。
+// 参数：sourceID 为历史项目外部编号，payload 含 name/customer/due/team/category/expected_version。
+// 返回值：更新后的项目；期望版本落后时由服务端返回冲突。
+export function reviseHistoricalProject(sourceID, payload) {
+  return request(`/history-import/projects/${encodeURIComponent(sourceID)}/revision`, { method: 'POST', body: JSON.stringify(payload) })
+}

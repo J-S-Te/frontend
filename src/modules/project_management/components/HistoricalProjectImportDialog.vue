@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { formatUserError } from '../../shared/utils/userError.js'
+import { toCsvText } from '../../platform/iam/utils/csvExport.js'
 import { importIdempotencyKey } from '@/modules/project_management/importIdempotency.js'
 import {
   fetchHistoricalImportTemplate,
@@ -29,6 +30,64 @@ const visibleRows = computed(() => {
 })
 const canCommit = computed(() => !!preview.value && preview.value.valid > 0 && preview.value.invalid === 0)
 const totalItems = computed(() => (preview.value?.rows || []).reduce((sum, row) => sum + (row.item_count || 0), 0))
+// 错误报告只导出服务端已返回的问题行与错误汇总，不补造原因。
+const previewProblemRows = computed(() => (preview.value?.rows || []).filter((row) => row.status !== 'READY'))
+const resultFailedRows = computed(() => (result.value?.rows || []).filter((row) => row.status === 'FAILED'))
+const resultErrorMessages = computed(() => (Array.isArray(result.value?.errors) ? result.value.errors : []))
+const canDownloadPreviewErrors = computed(() => previewProblemRows.value.length > 0)
+const canDownloadResultErrors = computed(() => resultFailedRows.value.length > 0 || resultErrorMessages.value.length > 0)
+
+// 用途：把 CSV 文本作为文件下载，单元格转义沿用平台统一实现并写入 BOM。
+// 参数：filename 为下载文件名，headers 为表头，rows 为二维数据行。
+// 返回值：无；生成失败时显示可读错误，不改变已确认的导入结果。
+function downloadCSV(filename, headers, rows) {
+  let url = ''
+  try {
+    const blob = new Blob([`\ufeff${toCsvText(headers, rows)}`], { type: 'text/csv;charset=utf-8' })
+    url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  } catch (failure) {
+    error.value = formatUserError(failure, { fallback: '错误报告生成失败，请稍后重试。' })
+  } finally {
+    if (url) URL.revokeObjectURL(url)
+  }
+}
+
+// 用途：导出预检中所有非 READY 行，用户可据行号回到 CSV 修正。
+// 参数：无。
+// 返回值：无；没有问题时按钮禁用。
+function downloadPreviewErrors() {
+  if (!canDownloadPreviewErrors.value) return
+  downloadCSV('历史项目导入-预检问题.csv',
+    ['行号', '历史项目编号', '项目名称', '结论', '错误', '警告'],
+    previewProblemRows.value.map((row) => [
+      String(row.row_no ?? ''),
+      row.source_id || '',
+      row.name || '',
+      row.status === 'INVALID' ? '不通过' : (row.status || '不通过'),
+      (row.errors || []).map(importMessage).join('；'),
+      (row.warnings || []).map(importMessage).join('；'),
+    ]))
+}
+
+// 用途：导出导入结果中的顶层错误汇总与失败行。
+// 参数：无。
+// 返回值：无；没有失败内容时按钮禁用。
+function downloadResultErrors() {
+  if (!canDownloadResultErrors.value) return
+  const rows = resultFailedRows.value.map((row) => [
+    String(row.row_no ?? ''),
+    '失败',
+    row.message ? importMessage(row.message) : '',
+  ])
+  for (const message of resultErrorMessages.value) rows.push(['', '失败', importMessage(message)])
+  downloadCSV('历史项目导入-结果.csv', ['行号', '结论', '说明'], rows)
+}
 
 function reset() {
   projectsFile.value = null
@@ -202,6 +261,7 @@ async function commit() {
               <option value="valid">可导入</option>
               <option value="invalid">问题行</option>
             </select>
+            <button class="pm-button" :disabled="busy || !canDownloadPreviewErrors" aria-label="下载历史项目预检问题错误报告 CSV" @click="downloadPreviewErrors">下载错误报告 CSV</button>
           </div>
           <div class="pm-table-scroll">
             <table class="pm-table">
@@ -245,6 +305,9 @@ async function commit() {
           <ul v-if="result.errors?.length">
             <li v-for="(message, index) in result.errors" :key="index">{{ importMessage(message) }}</li>
           </ul>
+          <div class="pm-actions">
+            <button class="pm-button" :disabled="busy || !canDownloadResultErrors" aria-label="下载历史项目导入结果错误报告 CSV" @click="downloadResultErrors">下载错误报告 CSV</button>
+          </div>
           <div class="pm-table-scroll">
             <table class="pm-table">
               <thead><tr><th scope="col">行号</th><th scope="col">结果</th><th scope="col">说明</th></tr></thead>
