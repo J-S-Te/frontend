@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import PaginationBar from '@/modules/shared/components/PaginationBar.vue'
 import { formatUserError } from '../../shared/utils/userError.js'
 import { formatBusinessDateTime } from '../../shared/utils/businessTime.js'
 import {
@@ -10,6 +11,9 @@ import {
 
 const emit = defineEmits(['close', 'reverted'])
 const batches = ref([])
+const batchPage = ref(1)
+const batchPageSize = 20
+const batchTotal = ref(0)
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -35,22 +39,37 @@ function displayTime(value) {
   return value ? formatBusinessDateTime(value) || '—' : '—'
 }
 
-// 用途：读取批次摘要列表，失败保留可重试的可读原因。
-// 参数：无。
-// 返回值：异步完成；失败不清空已成功读取的批次。
-async function loadBatches() {
+// 用途：读取批次摘要列表（分页），失败保留可重试的可读原因。
+// 参数：page 为要读取的页码，缺省为当前页。
+// 返回值：异步完成；失败不清空已成功读取的批次；撤销后当前页空了会自动回退一页。
+async function loadBatches(page = batchPage.value) {
   if (loading.value) return
   loading.value = true
   error.value = ''
   try {
-    const value = await listHistoricalImportBatches()
-    if (!Array.isArray(value)) throw new Error('批次列表响应异常，请刷新后重试。')
-    batches.value = value
+    const value = await listHistoricalImportBatches({ page, pageSize: batchPageSize })
+    if (!value || !Array.isArray(value.items)) throw new Error('批次列表响应异常，请刷新后重试。')
+    batches.value = value.items
+    batchTotal.value = Number(value.total) || 0
+    batchPage.value = Number(value.page) || page
+    if (!batches.value.length && batchPage.value > 1) {
+      loading.value = false
+      await loadBatches(batchPage.value - 1)
+      return
+    }
   } catch (failure) {
     error.value = formatUserError(failure, { fallback: '导入批次读取失败，请重试。' })
   } finally {
     loading.value = false
   }
+}
+
+// 用途：切换批次列表页码。
+// 参数：next 为目标页码。
+// 返回值：异步完成；加载中忽略重复翻页。
+async function changeBatchPage(next) {
+  if (loading.value || next === batchPage.value) return
+  await loadBatches(next)
 }
 
 // 用途：展开或收起批次详情；展开时按批次号读取项目映射。
@@ -164,6 +183,9 @@ onMounted(loadBatches)
             </tbody>
           </table>
         </div>
+        <footer v-if="batchTotal > batchPageSize" class="pm-table-footer">
+          <PaginationBar label="历史导入批次分页" :page="batchPage" :total="batchTotal" :page-size="batchPageSize" :loading="loading" @change="changeBatchPage" />
+        </footer>
         <section v-if="expandedID" class="pm-panel pm-batch-detail" aria-live="polite">
           <header>
             <div>

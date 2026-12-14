@@ -1494,11 +1494,12 @@ export function importHistoricalProjects(formData, idempotencyKey = '') {
   return request('/history-import/commit', { method: 'POST', body: formData, headers: importIdempotencyHeaders(idempotencyKey) })
 }
 
-// 用途：读取历史导入批次列表。
-// 参数：无。
-// 返回值：批次摘要数组。
-export function listHistoricalImportBatches() {
-  return request('/history-import/batches')
+// 用途：读取历史导入批次列表（分页）。
+// 参数：page 为页码（从 1 开始）、pageSize 为每页条数（默认 20，最大 100）。
+// 返回值：{ items, total, page, page_size } 的分页结果。
+export function listHistoricalImportBatches({ page = 1, pageSize = 20 } = {}) {
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) })
+  return request(`/history-import/batches?${query.toString()}`)
 }
 
 // 用途：读取单个历史导入批次及其项目映射。

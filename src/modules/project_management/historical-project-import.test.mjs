@@ -32,12 +32,13 @@ function mountBatchDialog(overrides = {}) {
     'listHistoricalImportBatches', 'getHistoricalImportBatch', 'revertHistoricalImportBatch', 'window',
     `${setupScript(batchDialog)}
 return { batches, loading, error, notice, expandedID, detail, detailLoading, detailError, revertingID,
+  batchPage, batchPageSize, batchTotal, changeBatchPage,
   loadBatches, toggleDetail, revert, modeLabel, statusLabel, displayTime }`,
   )(
     (value) => ({ value }), () => {},
     () => (...args) => events.push(args),
     formatUserError, formatBusinessDateTime,
-    overrides.listBatches || (async () => { listCalls.push(1); return [] }),
+    overrides.listBatches || (async () => { listCalls.push(1); return { items: [], total: 0, page: 1, page_size: 20 } }),
     overrides.getBatch || (async () => ({ batch: {}, items: [] })),
     overrides.revertBatch || (async () => ({ batch_id: 'B1', reverted_projects: 1, reverted_items: 2 })),
     { confirm: overrides.confirm || (() => true) },
@@ -178,7 +179,7 @@ test('撤销已导入批次需二次确认，成功后刷新列表并通知父�
   const state = mountBatchDialog({
     listBatches: async () => {
       listCalls += 1
-      return [{ id: 'B1', status: 'COMMITTED', total_projects: 2, total_items: 5, created_at: '2026-12-14T08:00:00Z' }]
+      return { items: [{ id: 'B1', status: 'COMMITTED', total_projects: 2, total_items: 5, created_at: '2026-12-14T08:00:00Z' }], total: 1, page: 1, page_size: 20 }
     },
     revertBatch: async (batchID) => {
       assert.equal(batchID, 'B1')
@@ -345,4 +346,44 @@ test('导入结果错误报告导出顶层错误与失败行，成功行与跳�
   assert.equal(state.canDownloadResultErrors.value, false)
   state.downloadResultErrors()
   assert.equal(state.links.length, 1)
+})
+
+test('批次列表按页读取，翻页带 page/page_size 且总数来自服务端', async () => {
+  const calls = []
+  const state = mountBatchDialog({
+    listBatches: async ({ page, pageSize }) => {
+      calls.push([page, pageSize])
+      return {
+        items: page === 2 ? [{ id: 'B2', status: 'COMMITTED' }] : [{ id: 'B1', status: 'COMMITTED' }],
+        total: 45, page, page_size: pageSize,
+      }
+    },
+  })
+  await state.loadBatches()
+  assert.deepEqual(calls[0], [1, 20])
+  assert.equal(state.batchTotal.value, 45)
+  assert.equal(state.batchPage.value, 1)
+  await state.changeBatchPage(2)
+  assert.deepEqual(calls[1], [2, 20])
+  assert.equal(state.batches.value[0].id, 'B2')
+  assert.equal(state.batchPage.value, 2)
+  assert.match(batchDialog, /PaginationBar/)
+  assert.match(batchDialog, /:total="batchTotal"/)
+  assert.match(api, /URLSearchParams\(\{ page: String\(page\), page_size: String\(pageSize\) \}\)/)
+})
+
+test('撤销后当前页为空时回退一页，避免停在空页', async () => {
+  const calls = []
+  const state = mountBatchDialog({
+    listBatches: async ({ page }) => {
+      calls.push(page)
+      return page === 1
+        ? { items: [{ id: 'B1', status: 'COMMITTED' }], total: 21, page: 1, page_size: 20 }
+        : { items: [], total: 20, page: 2, page_size: 20 }
+    },
+  })
+  await state.loadBatches(2)
+  assert.equal(state.batchPage.value, 1)
+  assert.equal(state.batches.value[0].id, 'B1')
+  assert.deepEqual(calls, [2, 1])
 })
