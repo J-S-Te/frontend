@@ -1,0 +1,1829 @@
+{
+  "schema_version": "mimosa-task-review/v2",
+  "run_id": "20261123T064159675Z-26316-3e3d0567f56d",
+  "run_status": "inconclusive",
+  "errors": [
+    {
+      "stage": "candidate-select",
+      "target": "src/modules/shared/composables/useLoginUsername.js",
+      "reason": "candidate_limit_exceeded: 15 changed reviewable file(s) were not scanned because the limit is 20"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "e2e.config.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "tests/auth.e2e.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "tests/online-business.e2e.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "tests/online-login.e2e.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "tests/online-portal.e2e.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "tests/online-signed-in.e2e.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "tests/shared-page.e2e.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "tests/smoke.e2e.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "tests/visual.e2e.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "tests/support/midscene.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "tests/support/online.ts",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "src/modules/shared/navigationIcons.js",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "src/modules/shared/utils/modalGuard.js",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "src/modules/shared/theme/statusCatalog.js",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "src/modules/shared/theme/themeTransition.js",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "src/modules/shared/composables/notificationStream.js",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    }
+  ],
+  "coverage": {
+    "schema_version": "mimosa-hook-coverage/v1",
+    "status": "partial",
+    "scope": "hook_observed_diff",
+    "baseline": {
+      "complete": true,
+      "captured_files": 297,
+      "candidate_limit": 5000,
+      "truncated": false,
+      "enumeration_error_count": 0,
+      "snapshot_error_count": 0,
+      "compensated_target_count": 13
+    },
+    "change_tracking": {
+      "touched_observed": 0,
+      "touched_retained": 0,
+      "truncated": false,
+      "bash_mutation": true,
+      "bash_discovered": 35,
+      "bash_discovery_limit": 80,
+      "bash_discovery_truncated": false
+    },
+    "candidates": {
+      "eligible_files": 35,
+      "selected_files": 20,
+      "limit": 20,
+      "truncated": true
+    },
+    "scanning": {
+      "required_files": 17,
+      "scanned_files": 17,
+      "skipped_files": 0,
+      "failed_files": 0,
+      "project_checks_required": 2,
+      "project_checks_completed": 2
+    },
+    "notification": {
+      "eligible_findings": 4,
+      "detailed_findings": 0,
+      "detail_limit": 3,
+      "truncated": true
+    },
+    "reason_counts": {
+      "candidate_limit_exceeded": 1,
+      "baseline_snapshot_unreadable": 16,
+      "project_check_failed": 17
+    },
+    "reasons": [
+      {
+        "code": "candidate_limit_exceeded",
+        "stage": "candidate-select",
+        "target": "src/modules/shared/composables/useLoginUsername.js",
+        "detail": "15 changed reviewable file(s) were not scanned because the limit is 20",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "e2e.config.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "tests/auth.e2e.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "tests/online-business.e2e.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "tests/online-login.e2e.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "tests/online-portal.e2e.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "tests/online-signed-in.e2e.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "tests/shared-page.e2e.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "tests/smoke.e2e.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "tests/visual.e2e.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "tests/support/midscene.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "tests/support/online.ts",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "src/modules/shared/navigationIcons.js",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "src/modules/shared/utils/modalGuard.js",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "src/modules/shared/theme/statusCatalog.js",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "src/modules/shared/theme/themeTransition.js",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "src/modules/shared/composables/notificationStream.js",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "candidate-select",
+        "target": "src/modules/shared/composables/useLoginUsername.js",
+        "detail": "candidate_limit_exceeded: 15 changed reviewable file(s) were not scanned because the limit is 20",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "e2e.config.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "tests/auth.e2e.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "tests/online-business.e2e.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "tests/online-login.e2e.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "tests/online-portal.e2e.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "tests/online-signed-in.e2e.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "tests/shared-page.e2e.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "tests/smoke.e2e.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "tests/visual.e2e.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "tests/support/midscene.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "tests/support/online.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "src/modules/shared/navigationIcons.js",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "src/modules/shared/utils/modalGuard.js",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "src/modules/shared/theme/statusCatalog.js",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "src/modules/shared/theme/themeTransition.js",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "src/modules/shared/composables/notificationStream.js",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      }
+    ],
+    "reasons_truncated": false
+  },
+  "generated_at": "2026-11-23T06:41:59.675Z",
+  "session_id": "sess_14b3246f-5e33-46b6-9957-f625bd58ff61",
+  "target": ".",
+  "revision": "15aba2afd425e852f988cfe5aa3cf10871e0e570",
+  "rules_version": "unavailable",
+  "diff_hash": "fc0477294372290ac5ce736509a5cb9f476edeeca4a68e16b937107cd63873ef",
+  "diff": {
+    "algorithm": "sha256",
+    "changed_file_count": 20,
+    "changed_files": [
+      {
+        "file": "AGENTS.md",
+        "ranges": [
+          {
+            "start": 14,
+            "end": 21
+          }
+        ],
+        "before_hash": "557a9902b9a17eb8f1e29ca1e67385eaa9e76733a3c0fb1c5a91eaa5c4ac5fc1",
+        "after_hash": "9cea3f604fe4ba85d224429bd90fc5d2400e636c91af0ceac8c1597f008fe29a"
+      },
+      {
+        "file": "e2e.config.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 63
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "fcb296cc52736178d48507ac647a0aab3160c433c245c6e1e01f29ca320e8b73"
+      },
+      {
+        "file": "package-lock.json",
+        "ranges": [
+          {
+            "start": 20,
+            "end": 21
+          },
+          {
+            "start": 23,
+            "end": 23
+          },
+          {
+            "start": 25,
+            "end": 25
+          },
+          {
+            "start": 32,
+            "end": 44
+          },
+          {
+            "start": 91,
+            "end": 180
+          },
+          {
+            "start": 623,
+            "end": 623
+          },
+          {
+            "start": 625,
+            "end": 627
+          },
+          {
+            "start": 629,
+            "end": 641
+          },
+          {
+            "start": 643,
+            "end": 644
+          },
+          {
+            "start": 647,
+            "end": 647
+          },
+          {
+            "start": 650,
+            "end": 650
+          },
+          {
+            "start": 653,
+            "end": 653
+          },
+          {
+            "start": 656,
+            "end": 659
+          },
+          {
+            "start": 661,
+            "end": 661
+          },
+          {
+            "start": 663,
+            "end": 664
+          },
+          {
+            "start": 667,
+            "end": 667
+          },
+          {
+            "start": 670,
+            "end": 670
+          },
+          {
+            "start": 673,
+            "end": 676
+          },
+          {
+            "start": 679,
+            "end": 702
+          },
+          {
+            "start": 706,
+            "end": 707
+          },
+          {
+            "start": 713,
+            "end": 713
+          },
+          {
+            "start": 716,
+            "end": 719
+          },
+          {
+            "start": 723,
+            "end": 724
+          },
+          {
+            "start": 730,
+            "end": 730
+          },
+          {
+            "start": 733,
+            "end": 736
+          },
+          {
+            "start": 740,
+            "end": 744
+          },
+          {
+            "start": 750,
+            "end": 750
+          },
+          {
+            "start": 753,
+            "end": 756
+          },
+          {
+            "start": 760,
+            "end": 760
+          },
+          {
+            "start": 764,
+            "end": 764
+          },
+          {
+            "start": 770,
+            "end": 770
+          },
+          {
+            "start": 773,
+            "end": 776
+          },
+          {
+            "start": 778,
+            "end": 778
+          },
+          {
+            "start": 780,
+            "end": 780
+          },
+          {
+            "start": 782,
+            "end": 782
+          },
+          {
+            "start": 784,
+            "end": 784
+          },
+          {
+            "start": 790,
+            "end": 790
+          },
+          {
+            "start": 793,
+            "end": 796
+          },
+          {
+            "start": 800,
+            "end": 800
+          },
+          {
+            "start": 804,
+            "end": 804
+          },
+          {
+            "start": 810,
+            "end": 810
+          },
+          {
+            "start": 813,
+            "end": 816
+          },
+          {
+            "start": 818,
+            "end": 818
+          },
+          {
+            "start": 820,
+            "end": 820
+          },
+          {
+            "start": 824,
+            "end": 824
+          },
+          {
+            "start": 830,
+            "end": 830
+          },
+          {
+            "start": 833,
+            "end": 836
+          },
+          {
+            "start": 840,
+            "end": 840
+          },
+          {
+            "start": 842,
+            "end": 842
+          },
+          {
+            "start": 844,
+            "end": 844
+          },
+          {
+            "start": 850,
+            "end": 850
+          },
+          {
+            "start": 853,
+            "end": 856
+          },
+          {
+            "start": 860,
+            "end": 864
+          },
+          {
+            "start": 867,
+            "end": 867
+          },
+          {
+            "start": 870,
+            "end": 870
+          },
+          {
+            "start": 873,
+            "end": 876
+          },
+          {
+            "start": 880,
+            "end": 884
+          },
+          {
+            "start": 887,
+            "end": 887
+          },
+          {
+            "start": 890,
+            "end": 890
+          },
+          {
+            "start": 893,
+            "end": 896
+          },
+          {
+            "start": 901,
+            "end": 902
+          },
+          {
+            "start": 904,
+            "end": 904
+          },
+          {
+            "start": 907,
+            "end": 907
+          },
+          {
+            "start": 910,
+            "end": 916
+          },
+          {
+            "start": 919,
+            "end": 922
+          },
+          {
+            "start": 927,
+            "end": 928
+          },
+          {
+            "start": 930,
+            "end": 930
+          },
+          {
+            "start": 933,
+            "end": 933
+          },
+          {
+            "start": 936,
+            "end": 942
+          },
+          {
+            "start": 945,
+            "end": 948
+          },
+          {
+            "start": 950,
+            "end": 950
+          },
+          {
+            "start": 953,
+            "end": 954
+          },
+          {
+            "start": 956,
+            "end": 956
+          },
+          {
+            "start": 962,
+            "end": 968
+          },
+          {
+            "start": 971,
+            "end": 974
+          },
+          {
+            "start": 976,
+            "end": 976
+          },
+          {
+            "start": 982,
+            "end": 982
+          },
+          {
+            "start": 988,
+            "end": 994
+          },
+          {
+            "start": 997,
+            "end": 1000
+          },
+          {
+            "start": 1002,
+            "end": 1002
+          },
+          {
+            "start": 1006,
+            "end": 1006
+          },
+          {
+            "start": 1008,
+            "end": 1008
+          },
+          {
+            "start": 1014,
+            "end": 1020
+          },
+          {
+            "start": 1023,
+            "end": 1026
+          },
+          {
+            "start": 1028,
+            "end": 1028
+          },
+          {
+            "start": 1034,
+            "end": 1034
+          },
+          {
+            "start": 1040,
+            "end": 1046
+          },
+          {
+            "start": 1049,
+            "end": 1052
+          },
+          {
+            "start": 1054,
+            "end": 1054
+          },
+          {
+            "start": 1058,
+            "end": 1058
+          },
+          {
+            "start": 1060,
+            "end": 1060
+          },
+          {
+            "start": 1066,
+            "end": 1072
+          },
+          {
+            "start": 1075,
+            "end": 1078
+          },
+          {
+            "start": 1084,
+            "end": 1084
+          },
+          {
+            "start": 1086,
+            "end": 1086
+          },
+          {
+            "start": 1092,
+            "end": 1098
+          },
+          {
+            "start": 1101,
+            "end": 1121
+          },
+          {
+            "start": 1123,
+            "end": 1123
+          },
+          {
+            "start": 1126,
+            "end": 1126
+          },
+          {
+            "start": 1128,
+            "end": 1130
+          },
+          {
+            "start": 1132,
+            "end": 1135
+          },
+          {
+            "start": 1138,
+            "end": 1141
+          },
+          {
+            "start": 1146,
+            "end": 1146
+          },
+          {
+            "start": 1149,
+            "end": 1149
+          },
+          {
+            "start": 1152,
+            "end": 1155
+          },
+          {
+            "start": 1158,
+            "end": 1161
+          },
+          {
+            "start": 1163,
+            "end": 1163
+          },
+          {
+            "start": 1166,
+            "end": 1166
+          },
+          {
+            "start": 1172,
+            "end": 1175
+          },
+          {
+            "start": 1178,
+            "end": 1181
+          },
+          {
+            "start": 1186,
+            "end": 1186
+          },
+          {
+            "start": 1192,
+            "end": 1195
+          },
+          {
+            "start": 1198,
+            "end": 1201
+          },
+          {
+            "start": 1205,
+            "end": 1206
+          },
+          {
+            "start": 1209,
+            "end": 1212
+          },
+          {
+            "start": 1216,
+            "end": 1217
+          },
+          {
+            "start": 1220,
+            "end": 1223
+          },
+          {
+            "start": 1226,
+            "end": 1227
+          },
+          {
+            "start": 1230,
+            "end": 1233
+          },
+          {
+            "start": 1236,
+            "end": 1239
+          },
+          {
+            "start": 1243,
+            "end": 1244
+          },
+          {
+            "start": 1247,
+            "end": 1251
+          },
+          {
+            "start": 1254,
+            "end": 1270
+          },
+          {
+            "start": 1273,
+            "end": 1277
+          },
+          {
+            "start": 1279,
+            "end": 1280
+          },
+          {
+            "start": 1283,
+            "end": 1287
+          },
+          {
+            "start": 1290,
+            "end": 1296
+          },
+          {
+            "start": 1299,
+            "end": 1302
+          },
+          {
+            "start": 1306,
+            "end": 1315
+          },
+          {
+            "start": 1318,
+            "end": 1322
+          },
+          {
+            "start": 1324,
+            "end": 1325
+          },
+          {
+            "start": 1328,
+            "end": 1332
+          },
+          {
+            "start": 1335,
+            "end": 1366
+          },
+          {
+            "start": 1369,
+            "end": 1373
+          },
+          {
+            "start": 1375,
+            "end": 1376
+          },
+          {
+            "start": 1379,
+            "end": 1384
+          },
+          {
+            "start": 1386,
+            "end": 1389
+          },
+          {
+            "start": 1392,
+            "end": 1395
+          },
+          {
+            "start": 1398,
+            "end": 1401
+          },
+          {
+            "start": 1403,
+            "end": 1403
+          },
+          {
+            "start": 1406,
+            "end": 1414
+          },
+          {
+            "start": 1416,
+            "end": 1416
+          },
+          {
+            "start": 1419,
+            "end": 1433
+          },
+          {
+            "start": 1436,
+            "end": 1442
+          },
+          {
+            "start": 1444,
+            "end": 1449
+          },
+          {
+            "start": 1451,
+            "end": 1467
+          },
+          {
+            "start": 1469,
+            "end": 1469
+          },
+          {
+            "start": 1471,
+            "end": 1473
+          },
+          {
+            "start": 1476,
+            "end": 1482
+          },
+          {
+            "start": 1489,
+            "end": 1489
+          },
+          {
+            "start": 1492,
+            "end": 1493
+          },
+          {
+            "start": 1496,
+            "end": 1499
+          },
+          {
+            "start": 1501,
+            "end": 1501
+          },
+          {
+            "start": 1503,
+            "end": 1503
+          },
+          {
+            "start": 1506,
+            "end": 1506
+          },
+          {
+            "start": 1509,
+            "end": 1509
+          },
+          {
+            "start": 1512,
+            "end": 1513
+          },
+          {
+            "start": 1516,
+            "end": 1519
+          },
+          {
+            "start": 1523,
+            "end": 1524
+          },
+          {
+            "start": 1526,
+            "end": 1526
+          },
+          {
+            "start": 1529,
+            "end": 1529
+          },
+          {
+            "start": 1532,
+            "end": 1532
+          },
+          {
+            "start": 1535,
+            "end": 1536
+          },
+          {
+            "start": 1539,
+            "end": 1542
+          },
+          {
+            "start": 1544,
+            "end": 1544
+          },
+          {
+            "start": 1546,
+            "end": 1549
+          },
+          {
+            "start": 1552,
+            "end": 1552
+          },
+          {
+            "start": 1555,
+            "end": 1555
+          },
+          {
+            "start": 1558,
+            "end": 1559
+          },
+          {
+            "start": 1562,
+            "end": 1565
+          },
+          {
+            "start": 1567,
+            "end": 1567
+          },
+          {
+            "start": 1569,
+            "end": 1572
+          },
+          {
+            "start": 1578,
+            "end": 1578
+          },
+          {
+            "start": 1581,
+            "end": 1582
+          },
+          {
+            "start": 1585,
+            "end": 1588
+          },
+          {
+            "start": 1590,
+            "end": 1590
+          },
+          {
+            "start": 1595,
+            "end": 1595
+          },
+          {
+            "start": 1601,
+            "end": 1601
+          },
+          {
+            "start": 1604,
+            "end": 1605
+          },
+          {
+            "start": 1608,
+            "end": 1611
+          },
+          {
+            "start": 1613,
+            "end": 1613
+          },
+          {
+            "start": 1618,
+            "end": 1618
+          },
+          {
+            "start": 1624,
+            "end": 1624
+          },
+          {
+            "start": 1627,
+            "end": 1629
+          },
+          {
+            "start": 1631,
+            "end": 1753
+          },
+          {
+            "start": 1758,
+            "end": 1791
+          },
+          {
+            "start": 1795,
+            "end": 1855
+          },
+          {
+            "start": 1861,
+            "end": 7033
+          },
+          {
+            "start": 7036,
+            "end": 7036
+          },
+          {
+            "start": 7039,
+            "end": 7042
+          },
+          {
+            "start": 7044,
+            "end": 7050
+          },
+          {
+            "start": 7052,
+            "end": 7052
+          },
+          {
+            "start": 7055,
+            "end": 7055
+          },
+          {
+            "start": 7058,
+            "end": 7061
+          },
+          {
+            "start": 7063,
+            "end": 7070
+          },
+          {
+            "start": 7072,
+            "end": 7072
+          },
+          {
+            "start": 7075,
+            "end": 7075
+          },
+          {
+            "start": 7078,
+            "end": 7081
+          },
+          {
+            "start": 7083,
+            "end": 7083
+          },
+          {
+            "start": 7085,
+            "end": 7111
+          },
+          {
+            "start": 7113,
+            "end": 7114
+          },
+          {
+            "start": 7117,
+            "end": 7121
+          },
+          {
+            "start": 7124,
+            "end": 7125
+          },
+          {
+            "start": 7128,
+            "end": 7131
+          },
+          {
+            "start": 7133,
+            "end": 7144
+          },
+          {
+            "start": 7146,
+            "end": 7164
+          },
+          {
+            "start": 7166,
+            "end": 7172
+          },
+          {
+            "start": 7174,
+            "end": 7178
+          },
+          {
+            "start": 7181,
+            "end": 7181
+          },
+          {
+            "start": 7184,
+            "end": 7192
+          },
+          {
+            "start": 7194,
+            "end": 7199
+          },
+          {
+            "start": 7202,
+            "end": 7205
+          },
+          {
+            "start": 7207,
+            "end": 7214
+          },
+          {
+            "start": 7216,
+            "end": 7224
+          },
+          {
+            "start": 7226,
+            "end": 7226
+          },
+          {
+            "start": 7228,
+            "end": 7231
+          },
+          {
+            "start": 7234,
+            "end": 7237
+          },
+          {
+            "start": 7240,
+            "end": 7242
+          },
+          {
+            "start": 7244,
+            "end": 7244
+          },
+          {
+            "start": 7246,
+            "end": 7249
+          },
+          {
+            "start": 7252,
+            "end": 7265
+          },
+          {
+            "start": 7267,
+            "end": 7270
+          },
+          {
+            "start": 7272,
+            "end": 7276
+          },
+          {
+            "start": 7279,
+            "end": 7279
+          },
+          {
+            "start": 7282,
+            "end": 7316
+          },
+          {
+            "start": 7319,
+            "end": 7333
+          },
+          {
+            "start": 7336,
+            "end": 7336
+          },
+          {
+            "start": 7339,
+            "end": 7343
+          },
+          {
+            "start": 7346,
+            "end": 7346
+          },
+          {
+            "start": 7349,
+            "end": 7349
+          },
+          {
+            "start": 7352,
+            "end": 7355
+          },
+          {
+            "start": 7359,
+            "end": 7359
+          },
+          {
+            "start": 7362,
+            "end": 7373
+          },
+          {
+            "start": 7376,
+            "end": 7377
+          },
+          {
+            "start": 7380,
+            "end": 7384
+          },
+          {
+            "start": 7386,
+            "end": 7390
+          },
+          {
+            "start": 7393,
+            "end": 7410
+          },
+          {
+            "start": 7430,
+            "end": 7493
+          },
+          {
+            "start": 7508,
+            "end": 7605
+          },
+          {
+            "start": 7619,
+            "end": 7659
+          },
+          {
+            "start": 7833,
+            "end": 7865
+          },
+          {
+            "start": 7874,
+            "end": 8016
+          }
+        ],
+        "before_hash": "cdcb052a2c616a33a6c0bb51a699c203417e08c947aea31938c25b393c0c8341",
+        "after_hash": "57d91797fea32e8e4ed1faf72f165141171c90718d461487604663473624b1d6"
+      },
+      {
+        "file": "package.json",
+        "ranges": [
+          {
+            "start": 14,
+            "end": 19
+          },
+          {
+            "start": 35,
+            "end": 36
+          },
+          {
+            "start": 38,
+            "end": 38
+          },
+          {
+            "start": 40,
+            "end": 40
+          }
+        ],
+        "before_hash": "3048b4c33292f1624f7e1215ee8eb1fedabaefff549a41e77076f720b8ab7405",
+        "after_hash": "ceb3a1c33577bc86365f4d71b758483b1635ec2a10d048a3ad01e776670ccce3"
+      },
+      {
+        "file": "src/main.js",
+        "ranges": [
+          {
+            "start": 6,
+            "end": 6
+          },
+          {
+            "start": 14,
+            "end": 17
+          }
+        ],
+        "before_hash": "05627c419d209f38667160a793aecc3b710575cd6a1cdef185ed42d3a3c1eafe",
+        "after_hash": "1aab426e4d060220d3f12321acd3ae99ddd2d24ca886c77effc89a4d7e1040d5"
+      },
+      {
+        "file": "src/modules/shared/composables/notificationStream.js",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 131
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "99d8984568bdc110df232924959c480406dc5700827308e2c94154b822ed3a0e"
+      },
+      {
+        "file": "src/modules/shared/navigationIcons.js",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 91
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "7b6b864d80f28d117a6a57766bc9da0787bb19697cfa4758dd52ba3f5ee795d4"
+      },
+      {
+        "file": "src/modules/shared/theme/statusCatalog.js",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 49
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "ed29de3d67f8bcbfaab77d7f1bcee7a8073349e7349572af88f32c2d98d14ba6"
+      },
+      {
+        "file": "src/modules/shared/theme/themeTransition.js",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 40
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "f972ba0528e60d680b8fc5ec02d1b87d996f20c9201ca2fb52c051ceef2f88f8"
+      },
+      {
+        "file": "src/modules/shared/utils/modalGuard.js",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 278
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "0742fb607bedd13a22d9834c96e8bb53825db01aca135cbe9687a8168f6b3d23"
+      },
+      {
+        "file": "tests/auth.e2e.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 86
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "ef2855dc9a7f9472bbecdfc10eb2e58108bfc873bbdf8b1fb0690ea56b3e0e52"
+      },
+      {
+        "file": "tests/online-business.e2e.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 97
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "8f71a263bc5d94dcb25658849aa14b22ca59c4b7d0a441cd99d533d46995f4a2"
+      },
+      {
+        "file": "tests/online-login.e2e.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 36
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "d79337202fc6f5f739aba89ae6574476d51a1a251d19d5b4d7d1a0bd6676b731"
+      },
+      {
+        "file": "tests/online-portal.e2e.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 98
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "5dddb87db1fb8fa69e6d3137f6d6bbc1400bbe29a0a12aca64036ece3e35365e"
+      },
+      {
+        "file": "tests/online-signed-in.e2e.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 62
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "a11e8f425277ada63dd207ca6dbbe691a8861c964e916c616acf1cdbe1af96f4"
+      },
+      {
+        "file": "tests/shared-page.e2e.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 46
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "bc0e45053fbef432536766a2ef6563fa0488d574b52ac08023d29bee89cd3d87"
+      },
+      {
+        "file": "tests/smoke.e2e.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 35
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "2cafe9031fe2b32041947640cc139f01f37205f67f0689f790b8dd670d95560a"
+      },
+      {
+        "file": "tests/support/midscene.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 179
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "d600264ad7c0664dd75227b0123427ea39b4b3a1b393d759e1f5c1e854461c03"
+      },
+      {
+        "file": "tests/support/online.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 123
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "1a8f7c7578159bf330326fb4867f7d867fd6a752511ce9cc83e25002702260b7"
+      },
+      {
+        "file": "tests/visual.e2e.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 64
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "43772f1211ac4c70e75cc04ac1bda77295d13f696da1c8d3390d96d92371ec49"
+      }
+    ]
+  },
+  "timing": {
+    "started_at": "2026-11-23T06:41:58.257Z",
+    "completed_at": "2026-11-23T06:41:59.675Z",
+    "duration_ms": 1418,
+    "measurement": "hook_wall_clock"
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "model_calls": 0,
+    "measurement": "known-zero"
+  },
+  "telemetry": {
+    "schemaVersion": "mimosa-gate-telemetry/v1",
+    "profile": "gate",
+    "operation": "Stop",
+    "outcome": "partial/INCONCLUSIVE",
+    "latencyMs": 1418,
+    "peakMemoryBytes": 220758016,
+    "memoryMeasurement": "max-observed-process-rss",
+    "scannedFiles": 17,
+    "cache": {
+      "hits": 0,
+      "misses": 0,
+      "measurement": "not-applicable"
+    },
+    "denyCount": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "modelCalls": 0,
+      "measurement": "known-zero"
+    }
+  },
+  "finding_count": 4,
+  "rewake_finding_count": 0,
+  "evidence_boundary": {
+    "scan": "candidate",
+    "static_fix_verification": "observed_static_only",
+    "runtime_verification": "not_performed"
+  },
+  "finding_events": [
+    {
+      "finding_id": "mimosa-33ba2ef0a1fc329adbacdc29",
+      "file": "package.json",
+      "line": 35,
+      "rule_id": "mimosa.supply.version-range",
+      "severity": "low",
+      "category": "manifest",
+      "status": "candidate",
+      "decision": "observe",
+      "at": "2026-11-23T06:41:59.675Z",
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "source": "semgrep",
+        "evidence_hash": "6aa48d9130d04a7cdb170b6e8c633e4d02239f6f8ad48ab85216e62763cc5ff5",
+        "runtime_oracle": false
+      }
+    },
+    {
+      "finding_id": "mimosa-11938c5ba9141b0cdcb95fc5",
+      "file": "package.json",
+      "line": 36,
+      "rule_id": "mimosa.supply.version-range",
+      "severity": "low",
+      "category": "manifest",
+      "status": "candidate",
+      "decision": "observe",
+      "at": "2026-11-23T06:41:59.675Z",
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "source": "semgrep",
+        "evidence_hash": "3d851b4e8ce1973d396f5977a7b4e67247f43fef075a4c7bf4f79f21f2e77085",
+        "runtime_oracle": false
+      }
+    },
+    {
+      "finding_id": "mimosa-52c9338cb9d3e4ac89a5dbda",
+      "file": "package.json",
+      "line": 15,
+      "rule_id": "mimosa.supply.version-range",
+      "severity": "low",
+      "category": "manifest",
+      "status": "candidate",
+      "decision": "observe",
+      "at": "2026-11-23T06:41:59.675Z",
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "source": "semgrep",
+        "evidence_hash": "84c2addb348ac24edba6fded7449c609a518c7c02b6b592ea949598b147a0e90",
+        "runtime_oracle": false
+      }
+    },
+    {
+      "finding_id": "mimosa-7600197efd3293a7cead68ab",
+      "file": "package.json",
+      "line": 40,
+      "rule_id": "mimosa.supply.version-range",
+      "severity": "low",
+      "category": "manifest",
+      "status": "candidate",
+      "decision": "observe",
+      "at": "2026-11-23T06:41:59.675Z",
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "source": "semgrep",
+        "evidence_hash": "746f6a1878e7b023a5042639be09a75bf4c824b1aceacef74dafb64aaeaf9aae",
+        "runtime_oracle": false
+      }
+    }
+  ],
+  "findings": [
+    {
+      "finding_id": "mimosa-33ba2ef0a1fc329adbacdc29",
+      "file": "package.json",
+      "line": 35,
+      "end_line": 35,
+      "rule_id": "mimosa.supply.version-range",
+      "severity": "low",
+      "category": "manifest",
+      "kind": "semgrep",
+      "advisory": false,
+      "status": "candidate",
+      "evidence_boundary": "candidate",
+      "evidence": [
+        {
+          "kind": "static_scan",
+          "boundary": "candidate",
+          "producer": "deterministic",
+          "source": "semgrep",
+          "file": "package.json",
+          "line": 35,
+          "evidence_hash": "6aa48d9130d04a7cdb170b6e8c633e4d02239f6f8ad48ab85216e62763cc5ff5",
+          "runtime_oracle": false
+        }
+      ],
+      "already_reported_to_agent": false,
+      "selected_for_rewake": false
+    },
+    {
+      "finding_id": "mimosa-11938c5ba9141b0cdcb95fc5",
+      "file": "package.json",
+      "line": 36,
+      "end_line": 36,
+      "rule_id": "mimosa.supply.version-range",
+      "severity": "low",
+      "category": "manifest",
+      "kind": "semgrep",
+      "advisory": false,
+      "status": "candidate",
+      "evidence_boundary": "candidate",
+      "evidence": [
+        {
+          "kind": "static_scan",
+          "boundary": "candidate",
+          "producer": "deterministic",
+          "source": "semgrep",
+          "file": "package.json",
+          "line": 36,
+          "evidence_hash": "3d851b4e8ce1973d396f5977a7b4e67247f43fef075a4c7bf4f79f21f2e77085",
+          "runtime_oracle": false
+        }
+      ],
+      "already_reported_to_agent": false,
+      "selected_for_rewake": false
+    },
+    {
+      "finding_id": "mimosa-52c9338cb9d3e4ac89a5dbda",
+      "file": "package.json",
+      "line": 15,
+      "end_line": 15,
+      "rule_id": "mimosa.supply.version-range",
+      "severity": "low",
+      "category": "manifest",
+      "kind": "semgrep",
+      "advisory": false,
+      "status": "candidate",
+      "evidence_boundary": "candidate",
+      "evidence": [
+        {
+          "kind": "static_scan",
+          "boundary": "candidate",
+          "producer": "deterministic",
+          "source": "semgrep",
+          "file": "package.json",
+          "line": 15,
+          "evidence_hash": "84c2addb348ac24edba6fded7449c609a518c7c02b6b592ea949598b147a0e90",
+          "runtime_oracle": false
+        }
+      ],
+      "already_reported_to_agent": false,
+      "selected_for_rewake": false
+    },
+    {
+      "finding_id": "mimosa-7600197efd3293a7cead68ab",
+      "file": "package.json",
+      "line": 40,
+      "end_line": 40,
+      "rule_id": "mimosa.supply.version-range",
+      "severity": "low",
+      "category": "manifest",
+      "kind": "semgrep",
+      "advisory": false,
+      "status": "candidate",
+      "evidence_boundary": "candidate",
+      "evidence": [
+        {
+          "kind": "static_scan",
+          "boundary": "candidate",
+          "producer": "deterministic",
+          "source": "semgrep",
+          "file": "package.json",
+          "line": 40,
+          "evidence_hash": "746f6a1878e7b023a5042639be09a75bf4c824b1aceacef74dafb64aaeaf9aae",
+          "runtime_oracle": false
+        }
+      ],
+      "already_reported_to_agent": false,
+      "selected_for_rewake": false
+    }
+  ],
+  "artifacts": {
+    "immutable_report": ".mimosa/reports/task-review-sess_14b3246f-5e33-46b6-9957-f625bd58ff61-20261123T064159675Z-26316-3e3d0567f56d.json",
+    "latest_report": ".mimosa/reports/task-review-sess_14b3246f-5e33-46b6-9957-f625bd58ff61.json",
+    "history_summary": ".mimosa/history/run-20261123T064159675Z-26316-3e3d0567f56d.json"
+  }
+}

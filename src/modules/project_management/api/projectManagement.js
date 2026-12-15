@@ -1522,3 +1522,17 @@ export function revertHistoricalImportBatch(batchID) {
 export function reviseHistoricalProject(sourceID, payload) {
   return request(`/history-import/projects/${encodeURIComponent(sourceID)}/revision`, { method: 'POST', body: JSON.stringify(payload) })
 }
+
+// 用途：读取当前租户的历史项目导入运行开关（仅项目管理超级管理员可读）。
+// 参数：无。
+// 返回值：{ enabled, version, updated_by, updated_at, capability_enabled }；非管理员由统一请求错误返回 403。
+export function getHistoricalImportSetting() {
+  return request('/history-import/setting')
+}
+
+// 用途：切换当前租户的历史项目导入运行开关（仅项目管理超级管理员可写）。
+// 参数：payload 含 enabled 与读取到的 expected_version，版本不一致时服务端拒绝覆盖。
+// 返回值：更新后的设置；能力位关闭或版本冲突由统一请求错误抛出。
+export function setHistoricalImportSetting(payload) {
+  return request('/history-import/setting', { method: 'PUT', body: JSON.stringify(payload) })
+}

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "mimosa-hook-status/v1",
+  "recordedAt": "2026-11-16T07:33:43.305Z",
+  "sessionId": "sess_f839585b-ce35-4c0a-8491-29b05ba9408a",
+  "event": "PostToolUse",
+  "toolName": "Write",
+  "file": "/Users/yglf/GOPATH/src/Unified_Identity_Authentication_Platform/.ai/qa/travel-traveler-defaults-20261116/verification.md",
+  "outcome": "clear",
+  "coverage": "complete",
+  "findingCount": 0,
+  "durationMs": 2,
+  "hostState": "hook_complete",
+  "reportHint": ".mimosa/reports/"
+}

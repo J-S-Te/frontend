@@ -552,3 +552,229 @@ test('撤销后当前页为空时回退一页，避免停在空页', async () =>
   assert.equal(state.batches.value[0].id, 'B1')
   assert.deepEqual(calls, [2, 1])
 })
+
+test('历史导入开关 API：读取走 GET，切换走 PUT 并原样序列化版本载荷', async () => {
+  const getBody = api.match(/export function getHistoricalImportSetting\(\) \{[\s\S]*?\n\}/)?.[0]
+  assert.ok(getBody, '缺少历史导入开关读取 API')
+  const reads = []
+  const get = new Function('request', `${getBody.replace('export ', '')}; return getHistoricalImportSetting`)(
+    async (url, options) => { reads.push([url, options]); return { enabled: true, version: 2 } })
+  const readResult = await get()
+  assert.equal(reads[0][0], '/history-import/setting')
+  assert.equal(reads[0][1], undefined)
+  assert.deepEqual(readResult, { enabled: true, version: 2 })
+
+  const setBody = api.match(/export function setHistoricalImportSetting\(payload\) \{[\s\S]*?\n\}/)?.[0]
+  assert.ok(setBody, '缺少历史导入开关写入 API')
+  const writes = []
+  const set = new Function('request', `${setBody.replace('export ', '')}; return setHistoricalImportSetting`)(
+    async (url, options) => { writes.push([url, options]); return {} })
+  const payload = { enabled: true, expected_version: 2 }
+  await set(payload)
+  assert.equal(writes[0][0], '/history-import/setting')
+  assert.equal(writes[0][1].method, 'PUT')
+  assert.equal(writes[0][1].body, JSON.stringify(payload))
+  assert.deepEqual(JSON.parse(writes[0][1].body), payload)
+})
+
+// 用途：构造历史项目导入运行开关读取/切换的受控上下文，注入接口、确认与刷新桩件。
+// 参数：overrides 覆盖能力位、初始设置、读写实现、确认结果与能力刷新行为。
+// 返回值：可交给 extractViewFunction 的上下文、真实实现函数与调用记录。
+function mountHistoricalImportSetting(overrides = {}) {
+  const calls = { get: 0, set: [], refresh: 0, confirm: 0, toasts: [] }
+  const scopeState = { seq: 0 }
+  const context = {
+    historicalImportCapability: { value: overrides.capability ?? true },
+    historicalImportSetting: { value: overrides.setting ?? null },
+    historicalImportSettingBusy: { value: false },
+    historicalImportSettingError: { value: '' },
+    historicalImportSettingScope: {
+      begin(key) { scopeState.seq += 1; return { scope: 1, key, seq: scopeState.seq } },
+      isCurrent(ticket) { return ticket.scope === 1 && ticket.seq === scopeState.seq },
+      invalidate() { scopeState.seq += 1 },
+    },
+    getHistoricalImportSetting: async () => {
+      calls.get += 1
+      if (overrides.getSetting) return overrides.getSetting(calls.get)
+      return overrides.readSetting ?? {
+        enabled: true, version: 3, updated_by: 'admin', updated_at: '2026-12-15T03:00:00Z', capability_enabled: true,
+      }
+    },
+    setHistoricalImportSetting: async (payload) => {
+      calls.set.push(payload)
+      if (overrides.setSetting) return overrides.setSetting(payload)
+      return {
+        enabled: payload.enabled, version: payload.expected_version + 1,
+        updated_by: 'admin', updated_at: '2026-12-15T03:10:00Z', capability_enabled: true,
+      }
+    },
+    refreshProjectCreationCapabilities: async () => { calls.refresh += 1; await overrides.refresh?.() },
+    askConfirm: async () => { calls.confirm += 1; return overrides.confirm ? overrides.confirm() : true },
+    showToast: (message, tone) => { calls.toasts.push([message, tone]) },
+    formatUserError,
+  }
+  const load = extractViewFunction('loadHistoricalImportSetting', context)
+  context.loadHistoricalImportSetting = load
+  const toggle = extractViewFunction('toggleHistoricalImportSetting', context)
+  return { context, load, toggle, calls }
+}
+
+test('超级管理员读取运行开关成功后可显示开关，导入入口仍按生效值门控', async () => {
+  const { context, load, calls } = mountHistoricalImportSetting()
+  await load()
+  assert.equal(calls.get, 1)
+  assert.equal(context.historicalImportSettingError.value, '')
+  assert.deepEqual(JSON.parse(JSON.stringify(context.historicalImportSetting.value)), {
+    enabled: true, version: 3, updated_by: 'admin', updated_at: '2026-12-15T03:00:00Z', capability_enabled: true,
+  })
+
+  // 开关在 PageHead 操作区、紧邻「导入历史项目」，按能力位 + 已读取设置同时门控。
+  const actionsStart = view.indexOf('<template #actions>')
+  const actionsEnd = view.indexOf('</PageHead>', actionsStart)
+  const actions = view.slice(actionsStart, actionsEnd)
+  assert.match(actions, /v-if="activeSection === 'projects' && historicalImportCapability && historicalImportSetting"/)
+  assert.match(actions, /role="switch"/)
+  assert.match(actions, /:aria-checked="historicalImportSetting\.enabled === true"/)
+  assert.match(actions, /:disabled="historicalImportSettingBusy"/)
+  assert.match(actions, /@click="toggleHistoricalImportSetting"/)
+  assert.match(actions, /历史项目导入：\{\{ historicalImportSetting\.enabled \? '已开启' : '已关闭' \}\}/)
+  const toggleAt = actions.indexOf('@click="toggleHistoricalImportSetting"')
+  const importAt = actions.indexOf('@click="historicalImportOpen = true"')
+  assert.ok(toggleAt >= 0 && importAt > toggleAt, '运行开关应位于工具栏且紧邻导入历史项目按钮')
+  // 授权复核会重跑能力读取：按授权范围键去重，避免 403 触发授权复核后反复读取设置。
+  assert.match(view, /watch\(\[historicalImportCapability, \(\) => authorizationScopeKey\(session\.value\)\]/)
+  // 导入/批次入口继续按 historicalImportEnabled 生效值门控，不改用能力位或设置对象。
+  assert.match(actions, /<button v-if="activeSection === 'projects' && canCreateProject && historicalProjectImportEnabled" class="pm-button" @click="historicalImportOpen = true">＋ 导入历史项目<\/button>/)
+  assert.match(actions, /<button v-if="activeSection === 'projects' && canCreateProject && historicalProjectImportEnabled" class="pm-button" @click="historicalBatchOpen = true">导入批次<\/button>/)
+})
+
+test('读取开关 403 视为非超级管理员：静默隐藏开关且不显示错误', async () => {
+  const { context, load, calls } = mountHistoricalImportSetting({
+    getSetting: async () => { throw Object.assign(new Error('资源不在当前授权数据范围内'), { status: 403, code: 'PM_SCOPE_FORBIDDEN' }) },
+  })
+  await load()
+  assert.equal(calls.get, 1)
+  assert.equal(context.historicalImportSetting.value, null)
+  assert.equal(context.historicalImportSettingError.value, '')
+  // 模板只在已读到设置时渲染开关：setting 为 null 即隐藏，且没有 403 报错文案。
+  assert.match(view, /v-if="activeSection === 'projects' && historicalImportCapability && historicalImportSetting"/)
+})
+
+test('读取开关的非 403 失败以可读原因展示，不泄露原始错误', async () => {
+  const { context, load } = mountHistoricalImportSetting({
+    getSetting: async () => { throw new Error('<html>gateway</html>') },
+  })
+  await load()
+  assert.equal(context.historicalImportSetting.value, null)
+  assert.match(context.historicalImportSettingError.value, /历史项目导入开关读取失败/)
+  assert.doesNotMatch(context.historicalImportSettingError.value, /<html>/)
+  assert.match(view, /<section v-if="historicalImportSettingError" class="pm-contract-warning" role="alert">/)
+})
+
+test('部署能力位关闭时不显示开关也不请求设置；残留设置会被清空', async () => {
+  const { context, load, calls } = mountHistoricalImportSetting({ capability: false })
+  await load()
+  assert.equal(calls.get, 0)
+  assert.equal(context.historicalImportSetting.value, null)
+  assert.equal(context.historicalImportSettingError.value, '')
+
+  const stale = mountHistoricalImportSetting({ capability: false, setting: { enabled: true, version: 1 } })
+  await stale.load()
+  assert.equal(stale.calls.get, 0)
+  assert.equal(stale.context.historicalImportSetting.value, null)
+  assert.match(view, /v-if="activeSection === 'projects' && historicalImportCapability && historicalImportSetting"/)
+})
+
+test('切换开关先二次确认，带 expected_version 提交，成功后更新状态、刷新生效能力并回读', async () => {
+  const initial = { enabled: false, version: 3, updated_by: 'admin', updated_at: '2026-12-15T03:00:00Z', capability_enabled: true }
+  let current = initial
+  const { context, toggle, calls } = mountHistoricalImportSetting({
+    setting: initial,
+    getSetting: async () => current,
+    setSetting: async (payload) => {
+      current = { ...initial, enabled: payload.enabled, version: payload.expected_version + 1 }
+      return current
+    },
+  })
+  await toggle()
+  assert.equal(calls.confirm, 1)
+  assert.equal(calls.set.length, 1)
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.set[0])), { enabled: true, expected_version: 3 })
+  assert.equal(calls.refresh, 1, '切换成功后必须刷新项目创建能力生效值')
+  assert.equal(calls.get, 1, '刷新能力后应回读最新设置')
+  assert.equal(calls.toasts[0][0], '历史项目导入已开启')
+  assert.equal(context.historicalImportSetting.value.enabled, true)
+  assert.equal(context.historicalImportSetting.value.version, 4)
+  assert.equal(context.historicalImportSettingBusy.value, false)
+  assert.equal(context.historicalImportSettingError.value, '')
+
+  // 取消确认时不写服务端，不刷新能力，也不改变现有状态。
+  const cancelled = mountHistoricalImportSetting({ setting: initial, confirm: () => false })
+  await cancelled.toggle()
+  assert.equal(cancelled.calls.confirm, 1)
+  assert.equal(cancelled.calls.set.length, 0)
+  assert.equal(cancelled.calls.refresh, 0)
+  assert.equal(cancelled.calls.get, 0)
+  assert.equal(cancelled.context.historicalImportSetting.value.enabled, false)
+
+  // 已开启时再次切换应提交 enabled=false，并用返回的新版本更新状态。
+  const enabledInitial = { enabled: true, version: 8, updated_by: 'admin', updated_at: '2026-12-15T03:00:00Z', capability_enabled: true }
+  let enabledCurrent = enabledInitial
+  const disabling = mountHistoricalImportSetting({
+    setting: enabledInitial,
+    getSetting: async () => enabledCurrent,
+    setSetting: async (payload) => {
+      enabledCurrent = { ...enabledInitial, enabled: payload.enabled, version: payload.expected_version + 1 }
+      return enabledCurrent
+    },
+  })
+  await disabling.toggle()
+  assert.deepEqual(JSON.parse(JSON.stringify(disabling.calls.set[0])), { enabled: false, expected_version: 8 })
+  assert.equal(disabling.context.historicalImportSetting.value.enabled, false)
+  assert.equal(disabling.context.historicalImportSetting.value.version, 9)
+  assert.equal(disabling.calls.toasts[0][0], '历史项目导入已关闭')
+})
+
+test('切换遇 409 版本冲突：提示已被其他管理员修改并回读最新设置', async () => {
+  const initial = { enabled: false, version: 3, updated_by: 'admin', updated_at: '2026-12-15T03:00:00Z', capability_enabled: true }
+  const latest = { enabled: true, version: 4, updated_by: 'other-admin', updated_at: '2026-12-15T03:05:00Z', capability_enabled: true }
+  const { context, toggle, calls } = mountHistoricalImportSetting({
+    setting: initial,
+    getSetting: async () => latest,
+    setSetting: async () => { throw Object.assign(new Error('资源状态已被其他操作修改，请刷新后重试'), { status: 409, code: 'PM_STATE_CONFLICT' }) },
+  })
+  await toggle()
+  assert.equal(calls.set.length, 1)
+  assert.equal(calls.refresh, 0, '冲突时开关未生效，不应刷新能力')
+  assert.equal(calls.get, 1, '409 后必须回读最新设置')
+  assert.equal(context.historicalImportSettingError.value, '已被其他管理员修改，请刷新后重试')
+  assert.deepEqual(JSON.parse(JSON.stringify(context.historicalImportSetting.value)), latest)
+  assert.equal(context.historicalImportSettingBusy.value, false)
+})
+
+test('切换失败不乐观更新：普通失败展示可读原因，能力位关闭失败刷新能力', async () => {
+  const initial = { enabled: true, version: 6, updated_by: 'admin', updated_at: '2026-12-15T03:00:00Z', capability_enabled: true }
+  const failed = mountHistoricalImportSetting({
+    setting: initial,
+    setSetting: async () => { throw new Error('<html>gateway</html>') },
+  })
+  await failed.toggle()
+  assert.equal(failed.calls.set.length, 1)
+  assert.equal(failed.calls.refresh, 0)
+  assert.equal(failed.context.historicalImportSetting.value.enabled, true)
+  assert.match(failed.context.historicalImportSettingError.value, /历史项目导入开关保存失败/)
+  assert.doesNotMatch(failed.context.historicalImportSettingError.value, /<html>/)
+  assert.equal(failed.context.historicalImportSettingBusy.value, false)
+
+  const disabled = mountHistoricalImportSetting({
+    setting: initial,
+    setSetting: async () => {
+      throw Object.assign(new Error('历史项目导入能力未开启（需部署配置 PROJECT_HISTORICAL_IMPORT_ENABLED=true）'), { status: 412, code: 'PM_PRECONDITION_FAILED' })
+    },
+  })
+  await disabled.toggle()
+  assert.equal(disabled.calls.refresh, 1, '能力位关闭后应刷新能力')
+  assert.match(disabled.context.historicalImportSettingError.value, /数据已被修改或当前状态不允许此操作|历史项目导入能力未开启/)
+  assert.doesNotMatch(disabled.context.historicalImportSettingError.value, /PROJECT_HISTORICAL_IMPORT_ENABLED|<html>/)
+  assert.equal(disabled.context.historicalImportSettingBusy.value, false)
+})
