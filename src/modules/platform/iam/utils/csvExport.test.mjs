@@ -24,6 +24,21 @@ test('结构转义仍然生效：分隔符、引号、换行', () => {
   assert.equal(escapeCsvCell('=a,b'), '"\'=a,b"')
 })
 
+test('前导空白/换行后的公式前缀同样被中和，普通前导空白不受影响', () => {
+  // Excel 会忽略前导空白再解析公式；换行开头的载荷还要叠加结构引号转义。
+  assert.equal(escapeCsvCell('\n=cmd'), "\"'\n=cmd\"")
+  assert.equal(escapeCsvCell(' =cmd'), "' =cmd")
+  assert.equal(escapeCsvCell('  \t=1+2'), "'  \t=1+2")
+  assert.equal(escapeCsvCell('\r\n@SUM(A1)'), "\"'\r\n@SUM(A1)\"")
+  assert.equal(escapeCsvCell(' -2+3'), "' -2+3")
+  // 仅前导空白、后面是普通文本时不误加前缀，也不改变结构。
+  assert.equal(escapeCsvCell(' 张三'), ' 张三')
+  assert.equal(escapeCsvCell('  hello'), '  hello')
+  // 纯数字/负数的豁免保持原样。
+  assert.equal(escapeCsvCell('-100'), '-100')
+  assert.equal(escapeCsvCell('42'), '42')
+})
+
 test('整行导出按 CRLF 连接且不会把注入行拆成多列', () => {
   // 不含分隔符的注入载荷只需前缀中和；含逗号的载荷必须同时加引号。
   const csv = toCsvText(['姓名', '备注'], [

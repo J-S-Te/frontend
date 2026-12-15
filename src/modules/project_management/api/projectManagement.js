@@ -1472,3 +1472,53 @@ export function postMetricUsageBatch(payload) {
 export function getCurrentMetricReportReviews(itemID) {
  return request(`/service-items/${encodeURIComponent(itemID)}/report-reviews/current`)
 }
+
+// 用途：读取历史项目导入的两张 CSV 模板文本。
+// 参数：无。
+// 返回值：{ projects_csv, service_items_csv } 模板内容；失败由统一请求错误抛出。
+export function fetchHistoricalImportTemplate() {
+  return request('/history-import/template')
+}
+
+// 用途：只读预检整批历史项目，不落库。
+// 参数：formData 需包含 projects 与 service_items 两个 CSV 文件。
+// 返回值：逐项目结论与统计（total/valid/invalid/rows）。
+export function previewHistoricalImport(formData) {
+  return request('/history-import/preview', { method: 'POST', body: formData })
+}
+
+// 用途：确认导入整批历史项目。
+// 参数：formData 同预检；idempotencyKey 由两张文件推导的稳定键。
+// 返回值：{ imported, skipped, errors, rows } 导入结果。
+export function importHistoricalProjects(formData, idempotencyKey = '') {
+  return request('/history-import/commit', { method: 'POST', body: formData, headers: importIdempotencyHeaders(idempotencyKey) })
+}
+
+// 用途：读取历史导入批次列表（分页）。
+// 参数：page 为页码（从 1 开始）、pageSize 为每页条数（默认 20，最大 100）。
+// 返回值：{ items, total, page, page_size } 的分页结果。
+export function listHistoricalImportBatches({ page = 1, pageSize = 20 } = {}) {
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) })
+  return request(`/history-import/batches?${query.toString()}`)
+}
+
+// 用途：读取单个历史导入批次及其项目映射。
+// 参数：batchID 为批次号。
+// 返回值：{ batch, items } 批次详情。
+export function getHistoricalImportBatch(batchID) {
+  return request(`/history-import/batches/${encodeURIComponent(batchID)}`)
+}
+
+// 用途：撤销一次历史导入批次。
+// 参数：batchID 为批次号；服务端拒绝已撤销批次及已有后续业务记录的项目。
+// 返回值：{ batch_id, reverted_projects, reverted_items } 撤销统计。
+export function revertHistoricalImportBatch(batchID) {
+  return request(`/history-import/batches/${encodeURIComponent(batchID)}/revert`, { method: 'POST' })
+}
+
+// 用途：更正历史项目的描述性字段，不改状态、服务项与合同。
+// 参数：sourceID 为历史项目外部编号，payload 含 name/customer/due/team/category/expected_version。
+// 返回值：更新后的项目；期望版本落后时由服务端返回冲突。
+export function reviseHistoricalProject(sourceID, payload) {
+  return request(`/history-import/projects/${encodeURIComponent(sourceID)}/revision`, { method: 'POST', body: JSON.stringify(payload) })
+}

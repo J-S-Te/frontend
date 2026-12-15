@@ -65,6 +65,8 @@ import ProjectApprovalInbox from '@/modules/project_management/components/Projec
 import QualificationImportDialog from '@/modules/project_management/components/QualificationImportDialog.vue'
 import DetectionCategoryImportDialog from '@/modules/project_management/components/DetectionCategoryImportDialog.vue'
 import NativeProjectCreateDialog from '@/modules/project_management/components/NativeProjectCreateDialog.vue'
+import HistoricalProjectImportDialog from '@/modules/project_management/components/HistoricalProjectImportDialog.vue'
+import HistoricalImportBatchDialog from '@/modules/project_management/components/HistoricalImportBatchDialog.vue'
 import ReimbursementSpendPanel from '@/modules/project_management/components/ReimbursementSpendPanel.vue'
 import ProjectArchiveDirectory from '../components/ProjectArchiveDirectory.vue'
 import ReportReviewFactsPanel from '../components/ReportReviewFactsPanel.vue'
@@ -229,6 +231,7 @@ import {
   listSupplementContracts,
   closeSupplement,
   getApprovedContractServiceItems,
+  reviseHistoricalProject,
 } from '@/modules/project_management/api/projectManagement'
 import '@/modules/platform/styles/console.css'
 import '@/modules/project_management/styles/project-management.css'
@@ -393,15 +396,38 @@ const reportStageFilterOptions = Object.entries(reportStageLabel).map(([value, l
 const categoryFilter = ref('')
 const teamFilter = ref('')
 const projectCardFilter = ref('')
+// 项目来源筛选只在前端过滤：source_kind 随工作区快照返回，不新增服务端请求。
+// 未知来源值视为"未筛选"，避免被篡改的 URL 参数把整张列表静默筛空。
+const sourceKindFilter = ref('')
+const sourceKindFilterOptions = Object.freeze([
+  { value: 'CONTRACT', label: '合同' },
+  { value: 'NATIVE', label: '原生' },
+  { value: 'HISTORICAL', label: '历史导入' },
+])
+const activeSourceKindFilter = computed(() => sourceKindFilterOptions.some((option) => option.value === sourceKindFilter.value) ? sourceKindFilter.value : '')
+const sourceKindFilterLabel = computed(() => sourceKindFilterOptions.find((option) => option.value === activeSourceKindFilter.value)?.label || '')
 
 useUrlFilterState({
   route,
   router,
-  fields: { keyword, status: statusFilter, report_stage: reportStageFilter, category: categoryFilter, team: teamFilter, card: projectCardFilter },
+  fields: { keyword, status: statusFilter, report_stage: reportStageFilter, category: categoryFilter, team: teamFilter, card: projectCardFilter, source: sourceKindFilter },
 })
 const selectedRows = ref([])
 const createOpen = ref(false)
 const nativeCreateOpen = ref(false)
+const historicalImportOpen = ref(false)
+const historicalBatchOpen = ref(false)
+// 历史导入/批次撤销的在途标记由子对话框上报：写请求未完成时 Esc 不得卸载对话框，
+// 否则请求继续执行而成功/失败反馈、completed/reverted 事件会随组件卸载丢失。
+const historicalImportBusy = ref(false)
+const historicalBatchBusy = ref(false)
+// 历史项目更正表单：只改描述性字段，保存时按打开时冻结的项目版本做乐观锁。
+const historicalReviseOpen = ref(false)
+const historicalReviseForm = ref({ name: '', customer: '', due: '', team: '', category: '' })
+// 打开更正表单时冻结的项目身份、历史项目编号与版本；提交只使用这里的值，
+// 避免 SSE 刷新或路由切换后用旧字段覆盖并发更新、甚至把 A 项目字段写到 B 项目。
+const historicalReviseSnapshot = ref(null)
+const historicalReviseError = ref('')
 const nativeScopeProjectID = ref('')
 const nativeScopeLocked = ref(false)
 const {
@@ -510,6 +536,7 @@ const filteredProjects = computed(() => {
       && (!statusFilter.value || project.status === statusFilter.value)
       && (!categoryFilter.value || project.category === categoryFilter.value)
       && (!teamFilter.value || project.team === teamFilter.value)
+      && (!activeSourceKindFilter.value || (project.source_kind || 'CONTRACT') === activeSourceKindFilter.value)
   })
 })
 // 项目表分页。后端列表接口已支持 page/page_size（返回 items+total），但类别/团队
@@ -526,7 +553,7 @@ function gotoProjectPage(page) {
   projectPage.value = Math.min(Math.max(1, page), projectPageCount.value)
 }
 // 筛选条件变化后回到第一页，避免停留在越界页码上看到空表。
-watch([keyword, statusFilter, categoryFilter, teamFilter, projectCardFilter], () => { projectPage.value = 1 })
+watch([keyword, statusFilter, categoryFilter, teamFilter, projectCardFilter, sourceKindFilter], () => { projectPage.value = 1 })
 
 // 报告阶段筛选由服务端执行：值变化时带 report_stage 重新请求列表，不清空工作区快照。
 // 工作区刷新（写后/手动刷新）也会重新拉取当前筛选结果，避免展示过期的筛选快照。
@@ -644,7 +671,7 @@ const concentratedTeam = computed(() => {
   const top = teamUtilization.value[0]
   return top && top.pct >= 40 ? top : null
 })
-function resetProjectFilters() { keyword.value = ''; statusFilter.value = ''; reportStageFilter.value = ''; categoryFilter.value = ''; teamFilter.value = ''; projectCardFilter.value = '' }
+function resetProjectFilters() { keyword.value = ''; statusFilter.value = ''; reportStageFilter.value = ''; categoryFilter.value = ''; teamFilter.value = ''; projectCardFilter.value = ''; sourceKindFilter.value = '' }
 
 const serviceItems = ref([])
 const projectSystemsByProject = computed(() => projectSystemNamesByProject(serviceItems.value))
@@ -1632,6 +1659,7 @@ const canReadProjectSourceCapabilities = computed(() =>
   canReadNativeProjectScope.value || canCreateProject.value)
 const {
   nativeEnabled: nativeProjectEnabled,
+  historicalImportEnabled: historicalProjectImportEnabled,
   error: projectCreationCapabilityError,
   refresh: refreshProjectCreationCapabilities,
 } = useProjectCreationCapabilities({
@@ -1639,9 +1667,128 @@ const {
   session,
   loader: getProjectCreationCapabilities,
 })
-watch([canCreateProject, nativeProjectEnabled], ([allowed, enabled]) => {
+// 历史项目更正与导入入口同权：既要有项目创建能力，也要服务端已启用历史导入能力。
+const canReviseHistorical = computed(() => canCreateProject.value && historicalProjectImportEnabled.value)
+watch([canCreateProject, nativeProjectEnabled, historicalProjectImportEnabled], ([allowed, enabled, historicalOn]) => {
   if (!allowed || !enabled) nativeCreateOpen.value = false
+  if (!allowed || !historicalOn) {
+    historicalImportOpen.value = false
+    historicalBatchOpen.value = false
+    historicalImportBusy.value = false
+    historicalBatchBusy.value = false
+    historicalReviseOpen.value = false
+    historicalReviseSnapshot.value = null
+  }
 })
+
+// 用途：关闭历史导入向导并复位在途标记，避免子组件卸载后残留忙碌状态挡住后续 Esc。
+// 参数：无。
+// 返回值：无。
+function onHistoricalImportClosed() {
+  historicalImportOpen.value = false
+  historicalImportBusy.value = false
+}
+
+// 用途：关闭导入批次对话框并复位在途标记；撤销在途时由子组件本地守卫阻止关闭。
+// 参数：无。
+// 返回值：无。
+function onHistoricalImportBatchClosed() {
+  historicalBatchOpen.value = false
+  historicalBatchBusy.value = false
+}
+
+// 用途：历史导入完成后收起向导并刷新工作区，让新项目立刻出现在列表。
+// 参数：无。
+// 返回值：异步刷新；失败不覆盖已成功的导入结果。
+function onHistoricalImportCompleted() {
+  historicalImportOpen.value = false
+  historicalImportBusy.value = false
+  void loadWorkspace({ reportError: false })
+}
+
+// 用途：批次撤销后刷新工作区，让被撤销的项目与服务项立即从列表和详情中消失。
+// 参数：无（子对话框负责展示撤销统计）。
+// 返回值：无；刷新失败不覆盖子对话框已确认的撤销结果。
+function onHistoricalImportReverted() {
+  void loadWorkspace({ reportError: false })
+}
+
+// 用途：打开历史项目更正表单，带入当前描述性字段，并冻结项目身份、历史编号与版本。
+// 参数：无。
+// 返回值：无；非历史来源、缺少项目/外部编号或没有更正能力时不打开。
+function openHistoricalRevision() {
+  const project = detailProject.value
+  if (!canReviseHistorical.value || !project || project.source_kind !== 'HISTORICAL' || !project.id || !project.source_id) return
+  historicalReviseForm.value = {
+    name: project.name || '',
+    customer: project.customer || '',
+    due: project.due || '',
+    team: project.team || '',
+    category: project.category || '',
+  }
+  // 打开即冻结乐观锁依据：提交时即使版本/项目已被刷新，也只使用这里的身份与版本。
+  historicalReviseSnapshot.value = {
+    projectId: project.id,
+    sourceId: project.source_id,
+    version: Number(project.version) || 0,
+  }
+  historicalReviseError.value = ''
+  historicalReviseOpen.value = true
+}
+
+// 用途：提交历史项目更正（仅用打开时冻结的身份/编号/版本），成功后刷新工作区；版本冲突等失败按可读原因提示。
+// 参数：无。
+// 返回值：异步完成；失败保留用户已填写内容供核对重试。
+async function submitHistoricalRevision() {
+  if (saving.value || !historicalReviseOpen.value) return
+  const snapshot = historicalReviseSnapshot.value
+  if (!snapshot) {
+    historicalReviseError.value = '更正会话已失效，请关闭后重新打开更正表单。'
+    return
+  }
+  const project = detailProject.value
+  // 打开后当前详情切换到了另一个项目（或已失效）时，绝不把旧项目字段写到新项目。
+  if (!project || project.id !== snapshot.projectId) {
+    historicalReviseOpen.value = false
+    historicalReviseSnapshot.value = null
+    historicalReviseError.value = '当前项目已切换或失效，本次更正未提交，请重新打开更正表单。'
+    showToast('当前项目已切换或失效，本次更正未提交，请重新打开更正表单。', 'error')
+    return
+  }
+  if (project.source_kind !== 'HISTORICAL' || !project.source_id) {
+    historicalReviseError.value = '当前项目不是可更正的历史导入项目，请刷新后重试。'
+    return
+  }
+  const form = historicalReviseForm.value
+  const name = String(form.name ?? '').trim()
+  const customer = String(form.customer ?? '').trim()
+  if (!name || !customer) {
+    historicalReviseError.value = '请填写项目名称与委托单位。'
+    return
+  }
+  saving.value = true
+  historicalReviseError.value = ''
+  try {
+    // 版本与历史编号都取打开时冻结的快照：SSE 刷新导致版本变化时仍按旧版本提交，
+    // 由服务端乐观锁拒绝过期写入，而不是静默覆盖并发更新。
+    await reviseHistoricalProject(snapshot.sourceId, {
+      name,
+      customer,
+      due: String(form.due ?? '').trim(),
+      team: String(form.team ?? '').trim(),
+      category: String(form.category ?? '').trim(),
+      expected_version: snapshot.version,
+    })
+    historicalReviseOpen.value = false
+    historicalReviseSnapshot.value = null
+    showToast('历史项目信息已更正')
+    await loadWorkspace({ reportError: false })
+  } catch (failure) {
+    historicalReviseError.value = formatUserError(failure, { fallback: '更正历史项目失败，请核对后重新提交。' })
+  } finally {
+    saving.value = false
+  }
+}
 
 // 用途：接收已成功保存的原生项目并刷新工作区，不重复发起建项。
 // 参数：project为服务端返回的新建或幂等重放项目。
@@ -2867,6 +3014,25 @@ watch([
   canReadNativeProjectScope,
 ], () => { nativeScopeProjectID.value = ''; nativeScopeLocked.value = false })
 
+// 更正表单打开期间当前项目被切换（路由/刷新）且不在提交中时立即收起，
+// 避免旧项目字段继续显示或误提交到新项目；提交中的结果由请求自身回执处理。
+watch([() => detailProject.value?.id, saving], ([currentID, isSaving]) => {
+  if (!historicalReviseOpen.value || isSaving) return
+  const snapshot = historicalReviseSnapshot.value
+  if (!snapshot || currentID === snapshot.projectId) return
+  historicalReviseOpen.value = false
+  historicalReviseSnapshot.value = null
+  historicalReviseError.value = ''
+  showToast('当前项目已切换，更正表单已关闭，请重新打开。', 'error')
+})
+// 打开后同一项目版本被并发刷新时在表单内提示；提交仍发送打开时冻结的版本，由服务端乐观锁判定。
+const historicalReviseVersionChanged = computed(() => {
+  const snapshot = historicalReviseSnapshot.value
+  if (!historicalReviseOpen.value || !snapshot) return false
+  return detailProject.value?.id === snapshot.projectId
+    && (Number(detailProject.value?.version) || 0) !== snapshot.version
+})
+
 // 用途：刷新已提交的原生范围与服务项，不重发提案或审批。
 // 参数：change为真实持久提案回执。
 // 返回值：异步完成；读取失败保留既有已保存提示。
@@ -4036,8 +4202,9 @@ function exportProjects() {
 // 参数：无。
 // 返回值：确实关闭一个弹层时为true。
 function closeActiveOverlay() {
-  // 关账请求在途时不允许 ESC 关闭，避免用户以为已取消而重复提交。
-  if (saving.value || closureSaving.value) return false
+  // 关账请求、历史导入提交或批次撤销在途时不允许 ESC 关闭，避免用户以为已取消而重复提交，
+  // 也避免写请求继续执行却丢失子对话框的成功/失败反馈与 completed/reverted 事件。
+  if (saving.value || closureSaving.value || historicalImportBusy.value || historicalBatchBusy.value) return false
   if (openMulti.value) { openMulti.value = ''; return true }
   if (resourceUsageDialog.value) { closeResourceUsage(); return true }
   if (planEquipmentPickerOpen.value) { planEquipmentPickerOpen.value = false; return true }
@@ -4048,6 +4215,9 @@ function closeActiveOverlay() {
   if (capabilityDialog.value) { capabilityDialog.value = null; return true }
   if (adjustOpen.value) { adjustOpen.value = false; return true }
   if (closureOpen.value) { closeSupplementClosure(); return true }
+  if (historicalReviseOpen.value) { historicalReviseOpen.value = false; return true }
+  if (historicalBatchOpen.value) { historicalBatchOpen.value = false; return true }
+  if (historicalImportOpen.value) { historicalImportOpen.value = false; return true }
   if (nativeCreateOpen.value) { nativeCreateOpen.value = false; return true }
   if (qualificationImportOpen.value) { qualificationImportOpen.value = false; return true }
   if (equipmentImportOpen.value) { equipmentImportOpen.value = false; return true }
@@ -4480,7 +4650,7 @@ onBeforeUnmount(() => {
           <template #actions>
             <button v-if="!['notifications', 'approvals'].includes(activeSection)" class="pm-button" :disabled="loading || refreshing" @click="refreshWorkspace"><ConsoleIcon name="reset" />{{ loading ? '加载中' : (refreshing ? '同步中' : '刷新') }}</button><span v-if="refreshing" class="pm-sync-status" role="status">正在同步最新状态…</span>
             <button v-if="activeSection === 'projects'" class="pm-button" @click="exportProjects"><ConsoleIcon name="export" />导出</button>
-            <button v-if="activeSection === 'projects' && canCreateProject && nativeProjectEnabled" class="pm-button" @click="nativeCreateOpen = true">＋ 原生委托项目</button>
+            <button v-if="activeSection === 'projects' && canCreateProject && nativeProjectEnabled" class="pm-button" @click="nativeCreateOpen = true">＋ 原生委托项目</button><button v-if="activeSection === 'projects' && canCreateProject && historicalProjectImportEnabled" class="pm-button" @click="historicalImportOpen = true">＋ 导入历史项目</button><button v-if="activeSection === 'projects' && canCreateProject && historicalProjectImportEnabled" class="pm-button" @click="historicalBatchOpen = true">导入批次</button>
             <button v-if="canManageActiveConfig && isVisibleConfigSection" class="pm-button primary" @click="openConfigCreate">{{ isStandardChangeSection ? '＋ 登记标准变更' : '＋ 新建规则' }}</button><button v-if="activeSection === 'projects' && canCreateProject" class="pm-button primary" @click="openCreateProject">＋ 新建项目</button>
             <button v-if="activeSection === 'decomposition' && canConfirmDecomposition" class="pm-button primary" :disabled="saving || !canConfirmCurrentDecomposition" @click="confirmDecomposition">{{ saving ? '提交中…' : '确认拆解' }}</button><button v-if="activeSection === 'decomposition' && canManageDecomposition" type="button" class="pm-button" :disabled="saving || !decompositionProject" @click="openDecompositionAdjust">调整拆解</button><button v-if="activeSection === 'decomposition' && decompositionSupplementClosure.allowed" type="button" class="pm-button" :disabled="saving || closureSaving || closureLoading || !decompositionProject" @click="openSupplementClosure(decompositionProject)">{{ closureLoading ? '读取中…' : '补充协议关账' }}</button>
           </template>
@@ -4686,11 +4856,13 @@ onBeforeUnmount(() => {
             <label class="pm-search-input"><ConsoleIcon name="search" /><input v-model="keyword" placeholder="搜索项目名称 / 项目编号 / 客户名称 / 服务项" aria-label="搜索项目"  maxlength="100"/></label>
             <select v-model="statusFilter" class="pm-filter-select" aria-label="按状态筛选" @change="projectCardFilter = ''"><option value="">状态：全部</option><option v-for="node in projectStatusFilters" :key="node" :value="node">{{ node }}</option></select>
             <select v-model="reportStageFilter" class="pm-filter-select" aria-label="按报告阶段筛选"><option value="">报告阶段：全部</option><option v-for="option in reportStageFilterOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select>
+            <select v-model="sourceKindFilter" class="pm-filter-select" aria-label="按项目来源筛选"><option value="">来源：全部</option><option v-for="option in sourceKindFilterOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select>
             <select v-model="categoryFilter" class="pm-filter-select" aria-label="按检测类别筛选"><option value="">检测类别：全部</option><option v-for="option in categoryOptions" :key="option" :value="option">{{ option }}</option></select>
             <select v-model="teamFilter" class="pm-filter-select" aria-label="按团队筛选"><option value="">团队：全部</option><option v-for="option in teamOptions" :key="option" :value="option">{{ option }}</option></select>
             <template #tags>
               <span v-if="statusFilter" class="pm-filter-tag">状态：{{ statusFilter }}<button type="button" class="pm-filter-tag-x" :aria-label="`移除状态筛选 ${statusFilter}`" @click="statusFilter = ''">✕</button></span>
               <span v-if="reportStageFilter" class="pm-filter-tag">报告阶段：{{ reportStageLabel[reportStageFilter] || reportStageFilter }}<button type="button" class="pm-filter-tag-x" :aria-label="`移除报告阶段筛选 ${reportStageLabel[reportStageFilter] || reportStageFilter}`" @click="reportStageFilter = ''">✕</button></span>
+              <span v-if="sourceKindFilterLabel" class="pm-filter-tag">来源：{{ sourceKindFilterLabel }}<button type="button" class="pm-filter-tag-x" :aria-label="`移除来源筛选 ${sourceKindFilterLabel}`" @click="sourceKindFilter = ''">✕</button></span>
               <span v-if="categoryFilter" class="pm-filter-tag">类别：{{ categoryFilter }}<button type="button" class="pm-filter-tag-x" :aria-label="`移除类别筛选 ${categoryFilter}`" @click="categoryFilter = ''">✕</button></span>
               <span v-if="teamFilter" class="pm-filter-tag">团队：{{ teamFilter }}<button type="button" class="pm-filter-tag-x" :aria-label="`移除团队筛选 ${teamFilter}`" @click="teamFilter = ''">✕</button></span>
               <span v-if="projectCardFilterLabel" class="pm-filter-tag">范围：{{ projectCardFilterLabel }}<button type="button" class="pm-filter-tag-x" :aria-label="`移除范围筛选 ${projectCardFilterLabel}`" @click="projectCardFilter = ''">✕</button></span>
@@ -4707,7 +4879,7 @@ onBeforeUnmount(() => {
                 <b class="ui-record-name" :title="`${project.name?.trim() || '未提供项目名称'} · ${projectSystemsByProject.get(project.id) || '暂无可见系统名称'}`">
                   {{ `${project.name?.trim() || '未提供项目名称'} · ${projectSystemsByProject.get(project.id) || '暂无可见系统名称'}` }}
                 </b>
-                <small class="pm-service-code mono">合同编号：{{ project.contract || '—' }}</small>
+                <small class="pm-service-code mono">{{ project.source_kind === 'HISTORICAL' ? `历史导入 · ${project.historical_mode || '—'}` : `合同编号：${project.contract || '—'}` }}</small>
               </td><td data-label="服务项">{{ project.services }}</td><td data-label="检测类别">{{ project.category }}</td><td data-label="团队 / 项目经理"><b>团队负责人：{{ projectAssignmentPeople(project.id).teamLeads }}</b><span class="pm-cell-sub">项目经理：{{ projectAssignmentPeople(project.id).projectManagers }}</span></td><td data-label="状态"><span class="pm-badge-stack"><span class="pm-badge" :class="statusTone(project.status)">{{ project.status }}</span><span v-if="projectReportStageLabel(project)" class="pm-badge" :class="statusTone(project.report_stage)">报告编制 · {{ projectReportStageLabel(project) }}</span></span></td><td data-label="交付进度"><ProgressCell :percent="project.progress" /></td><td data-label="计划完成" :class="{ 'pm-text-danger': project.due.includes('超期') }">{{ project.due }}</td><td class="pm-card-action" data-label="操作"><button class="pm-link" @click="openProject(project)">详情</button></td></tr>
               <tr v-if="!pagedProjects.length"><td colspan="10">
                 <ListState
@@ -4770,7 +4942,7 @@ onBeforeUnmount(() => {
               <button v-else type="button" class="pm-button" disabled :title="detailSupplementClosure.reason">补充协议关账</button>
             </section>
             <article class="pm-panel">
-              <header><div><p class="pm-panel-kicker">项目概览</p><h2>{{ detailProject.id }} · {{ detailProject.customer }}</h2></div><span class="pm-badge neutral">{{ detailProject.status }}</span></header>
+              <header><div><p class="pm-panel-kicker">项目概览</p><h2>{{ detailProject.id }} · {{ detailProject.customer }}</h2></div><div class="pm-actions"><button v-if="detailProject.source_kind === 'HISTORICAL' && canReviseHistorical" type="button" class="pm-button" :disabled="saving" @click="openHistoricalRevision">更正信息</button><span class="pm-badge neutral">{{ detailProject.status }}</span></div></header>
               <dl class="pm-detail-summary">
                 <div><dt>客户</dt><dd>{{ detailProject.customer }}</dd></div>
                 <div><dt>合同编号</dt><dd>{{ detailProject.contract || '—' }}<small v-if="detailProject.contract_version">v{{ detailProject.contract_version }}</small></dd></div>
@@ -4778,6 +4950,7 @@ onBeforeUnmount(() => {
                 <div><dt>负责团队</dt><dd>{{ detailProject.team || '—' }}</dd></div>
                 <div><dt>项目经理</dt><dd>{{ detailProject.manager || '待指派' }}</dd></div>
                 <div><dt>计划完成</dt><dd>{{ detailProject.due || '待排期' }}</dd></div>
+                <div v-if="detailProject.source_kind === 'HISTORICAL'"><dt>项目来源</dt><dd>历史导入 · {{ detailProject.historical_mode || '—' }}</dd></div>
                 <div><dt>盖章合同</dt><dd><span class="pm-badge" :class="stampedContractStateByProject.get(detailProject.id) === false ? '风险' : 'normal'">{{ stampedContractStateByProject.get(detailProject.id) === false ? '未上传' : '已上传' }}</span></dd></div>
                 <div><dt>最近更新</dt><dd>{{ formatDateTime(detailProject.updated_at) }}</dd></div>
               </dl>
@@ -5566,6 +5739,31 @@ onBeforeUnmount(() => {
     </div>
     <QualificationImportDialog v-if="qualificationImportOpen && canManageResource" :code-options="capabilityCodeOptions('PERSON').map((option) => ({ value: option.code, label: option.name }))" @close="qualificationImportOpen = false" @completed="importQualificationFile" />
     <QualificationImportDialog v-if="equipmentImportOpen && canManageDevice" resource-type="EQUIPMENT" :code-options="capabilityCodeOptions('EQUIPMENT').map((option) => ({ value: option.code, label: option.name }))" @close="equipmentImportOpen = false" @completed="importEquipmentFile" />
+    <HistoricalProjectImportDialog v-if="historicalImportOpen" @close="onHistoricalImportClosed" @completed="onHistoricalImportCompleted" @busy="historicalImportBusy = $event" />
+    <HistoricalImportBatchDialog v-if="historicalBatchOpen && historicalProjectImportEnabled" @close="onHistoricalImportBatchClosed" @reverted="onHistoricalImportReverted" @busy="historicalBatchBusy = $event" />
+    <!-- 历史项目更正只改描述性字段，保存时按打开时冻结的项目版本做乐观锁，不触碰状态、服务项与合同。 -->
+    <div v-if="historicalReviseOpen && canReviseHistorical" class="pm-overlay" @click.self="!saving && (historicalReviseOpen = false)">
+      <form class="pm-dialog" role="dialog" aria-modal="true" aria-label="更正历史项目信息" @submit.prevent="submitHistoricalRevision">
+        <header>
+          <div><span>历史项目</span><h2>更正项目信息</h2><small class="pm-dialog-sub">仅更正描述性字段；状态、服务项与合同由导入数据派生，不能在这里改写。保存时按项目版本校验，版本已变化会提示刷新后重试。</small></div>
+          <button type="button" class="pm-icon-button" aria-label="关闭" :disabled="saving" @click="historicalReviseOpen = false"><ConsoleIcon name="close" /></button>
+        </header>
+        <div class="pm-form">
+          <p v-if="historicalReviseError" role="alert" class="pm-form-hint pm-text-danger pm-span-full">{{ historicalReviseError }}</p>
+          <p v-if="historicalReviseVersionChanged" role="status" class="pm-form-hint pm-text-danger pm-span-full">项目版本已在打开后更新（当前 {{ detailProject?.version ?? '—' }}，打开时 {{ historicalReviseSnapshot?.version ?? '—' }}）。保存仍按打开时的版本校验，若提示版本冲突请关闭后重新打开表单。</p>
+          <label><span>项目名称 <em>*</em></span><input v-model="historicalReviseForm.name" required maxlength="255" :disabled="saving" placeholder="请输入项目名称" /></label>
+          <label><span>委托单位 <em>*</em></span><input v-model="historicalReviseForm.customer" required maxlength="255" :disabled="saving" placeholder="请输入委托单位名称" /></label>
+          <label><span>项目期限</span><input v-model="historicalReviseForm.due" maxlength="64" :disabled="saving" placeholder="例如 2024-12-31" /></label>
+          <label><span>团队</span><input v-model="historicalReviseForm.team" maxlength="128" :disabled="saving" placeholder="例如 安全服务组" /></label>
+          <label class="pm-span-full"><span>检测类别</span><input v-model="historicalReviseForm.category" maxlength="255" :disabled="saving" placeholder="例如 等保测评" /></label>
+          <p class="pm-form-hint pm-span-full">历史项目编号：{{ historicalReviseSnapshot?.sourceId || '—' }} · 提交版本：{{ historicalReviseSnapshot?.version ?? '—' }}。</p>
+        </div>
+        <footer>
+          <button type="button" class="pm-button" :disabled="saving" @click="historicalReviseOpen = false">取消</button>
+          <button type="submit" class="pm-button primary" :disabled="saving">{{ saving ? '保存中…' : '保存更正' }}</button>
+        </footer>
+      </form>
+    </div>
     <DetectionCategoryImportDialog v-if="detectionCategoryImportOpen && canManageRules" :code-options="capabilityCodeOptions('PERSON').map((option) => ({ value: option.code, label: option.name }))" @close="detectionCategoryImportOpen = false" @completed="importDetectionCategoryFile" />
 
     <Transition name="pm-drawer">
