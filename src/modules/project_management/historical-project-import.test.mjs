@@ -2,15 +2,21 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
+import * as Vue from 'vue'
+import { baseParse, compile } from '@vue/compiler-dom'
+import { parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
 import { formatUserError } from '../shared/utils/userError.js'
 import { formatBusinessDateTime } from '../shared/utils/businessTime.js'
 import { toCsvText } from '../platform/iam/utils/csvExport.js'
+import { createRequestScope } from '../platform/shared/composables/requestScope.js'
 
 // 本文件锁定历史项目导入的批次管理、项目更正与错误 CSV 导出：
 // 断言落在真实实现源码与脚本行为上，不复制页面业务逻辑。
 
 const api = await readFile(new URL('./api/projectManagement.js', import.meta.url), 'utf8')
 const view = await readFile(new URL('./views/ProjectManagementView.vue', import.meta.url), 'utf8')
+const viewTemplateAST = baseParse(parse(view).descriptor.template.content)
 const batchDialog = await readFile(new URL('./components/HistoricalImportBatchDialog.vue', import.meta.url), 'utf8')
 const importDialog = await readFile(new URL('./components/HistoricalProjectImportDialog.vue', import.meta.url), 'utf8')
 
@@ -777,4 +783,448 @@ test('切换失败不乐观更新：普通失败展示可读原因，能力位�
   assert.match(disabled.context.historicalImportSettingError.value, /数据已被修改或当前状态不允许此操作|历史项目导入能力未开启/)
   assert.doesNotMatch(disabled.context.historicalImportSettingError.value, /PROJECT_HISTORICAL_IMPORT_ENABLED|<html>/)
   assert.equal(disabled.context.historicalImportSettingBusy.value, false)
+})
+
+test('导入记录与历史报告文件上传 API 按契约编码路径并提交 multipart', async () => {
+  const recordBody = api.match(/export function getHistoricalImportRecord\(sourceID\) \{[\s\S]*?\n\}/)?.[0]
+  assert.ok(recordBody, '缺少导入记录读取 API')
+  const reads = []
+  const getRecord = new Function('request', `${recordBody.replace('export ', '')}; return getHistoricalImportRecord`)(
+    async (url, options) => { reads.push([url, options]); return { source_id: 'H/1 号' } })
+  const record = await getRecord('H/1 号')
+  assert.equal(reads[0][0], '/history-import/projects/H%2F1%20%E5%8F%B7/record')
+  assert.equal(reads[0][1], undefined, '读取导入记录必须走无请求体的 GET')
+  assert.deepEqual(JSON.parse(JSON.stringify(record)), { source_id: 'H/1 号' })
+
+  const uploadBody = api.match(/export function uploadHistoricalReportFile\(itemID, file\) \{[\s\S]*?\n\}/)?.[0]
+  assert.ok(uploadBody, '缺少历史报告文件上传 API')
+  class FormDataStub {
+    constructor() { this.entries = [] }
+    append(key, value) { this.entries.push([key, value]) }
+  }
+  const uploads = []
+  const upload = new Function('request', 'FormData', `${uploadBody.replace('export ', '')}; return uploadHistoricalReportFile`)(
+    async (url, options) => { uploads.push([url, options]); return { ok: true } }, FormDataStub)
+  const file = { name: '历史报告.pdf', size: 2048 }
+  await upload('SI-ARCHIVED', file)
+  assert.equal(uploads[0][0], '/history-import/report-files')
+  assert.equal(uploads[0][1].method, 'POST')
+  assert.ok(uploads[0][1].body instanceof FormDataStub)
+  assert.equal(uploads[0][1].body.entries.length, 2)
+  assert.equal(uploads[0][1].body.entries[0][0], 'item_id')
+  assert.equal(uploads[0][1].body.entries[0][1], 'SI-ARCHIVED')
+  assert.equal(uploads[0][1].body.entries[1][0], 'file')
+  assert.equal(uploads[0][1].body.entries[1][1], file)
+  // 上传沿用统一 request 对 FormData 的处理，不手工覆盖 Content-Type（否则丢失 boundary）。
+  assert.equal(uploads[0][1].headers, undefined)
+})
+
+test('历史项目详情提供导入记录页签，展示五要素、档位映射、无数据与无权限提示', () => {
+  assert.match(view, /const detailTabKeys = new Set\(\['items', 'plan', 'report', 'events', 'exceptions', 'cost', 'archive', 'import-record'\]\)/)
+  assert.match(view, /\.\.\.\(detailProject\.value\?\.source_kind === 'HISTORICAL'\n    \? \[\{ key: 'import-record', label: '导入记录', count: null \}\]\n    : \[\]\)/)
+  assert.match(view, /<article v-if="detailTab === 'import-record' && detailProject\.source_kind === 'HISTORICAL'" class="pm-panel pm-import-record">/)
+  for (const label of ['原始编号', '导入批次', '档位', '导入时间', '批次状态']) {
+    assert.match(view, new RegExp(`<dt>${label}</dt>`), `缺少导入记录字段 ${label}`)
+  }
+  assert.match(view, /historicalImportRecord\.source_id/)
+  assert.match(view, /historicalImportRecord\.batch_id/)
+  assert.match(view, /historicalImportRecordModeLabel\(historicalImportRecord\.mode\)/)
+  assert.match(view, /formatBusinessDateTime\(historicalImportRecord\.imported_at\)/)
+  assert.match(view, /historicalImportRecordStatusLabel\(historicalImportRecord\.status\)/)
+  assert.match(view, /暂无权限查看导入记录/)
+  assert.match(view, /暂无导入记录/)
+  assert.match(view, /@click="loadHistoricalImportRecord">重试<\/button>/)
+  // 切换项目必须重读并让旧作用域票据失效。
+  assert.match(view, /watch\(\n  \[\(\) => detailProject\.value\?\.id, \(\) => detailProject\.value\?\.source_kind, \(\) => detailProject\.value\?\.source_id\],\n  reloadHistoricalImportRecord,\n  \{ immediate: true \},\n\)/)
+  assert.match(view, /function resetHistoricalImportRecord\(\) \{\n  historicalImportRecordScope\.invalidate\(\)/)
+  assert.match(view, /const ticket = historicalImportRecordScope\.begin\(`HISTORICAL_IMPORT_RECORD:\$\{project\.id\}:\$\{project\.source_id\}`\)/)
+  assert.match(view, /if \(!historicalImportRecordScope\.isCurrent\(ticket\)\) return/)
+
+  const modeLabel = extractViewFunction('historicalImportRecordModeLabel', {})
+  assert.equal(modeLabel('ARCHIVED'), '已完结')
+  assert.equal(modeLabel('TAKEOVER'), '进行中')
+  assert.equal(modeLabel('TERMINATED'), '已终止')
+  assert.equal(modeLabel('DISPLAY_ONLY'), '仅展示')
+  assert.equal(modeLabel('UNKNOWN'), 'UNKNOWN')
+  assert.equal(modeLabel(''), '—')
+  const statusLabel = extractViewFunction('historicalImportRecordStatusLabel', {})
+  assert.equal(statusLabel('COMMITTED'), '已导入')
+  assert.equal(statusLabel('REVERTED'), '已撤销')
+  assert.equal(statusLabel(''), '—')
+})
+
+// 用途：构造导入记录读取的受控上下文，注入真实请求作用域与接口桩件。
+// 参数：overrides 覆盖详情项目、读取实现与返回数据。
+// 返回值：上下文、读取参数记录与可调用的加载/切换函数。
+function mountHistoricalImportRecord(overrides = {}) {
+  const reads = []
+  const context = {
+    detailProject: { value: overrides.project ?? { id: 'P-1', source_kind: 'HISTORICAL', source_id: 'HIST/1 号' } },
+    historicalImportRecord: { value: null },
+    historicalImportRecordLoading: { value: false },
+    historicalImportRecordError: { value: '' },
+    historicalImportRecordForbidden: { value: false },
+    historicalImportRecordScope: createRequestScope(),
+    getHistoricalImportRecord: async (sourceID) => {
+      reads.push(sourceID)
+      if (overrides.getRecord) return overrides.getRecord(sourceID, reads.length)
+      return overrides.record ?? {
+        source_id: sourceID, project_id: 'P-1', batch_id: 'B-1', mode: 'TAKEOVER',
+        imported_at: '2026-12-15T02:00:00Z', status: 'COMMITTED',
+      }
+    },
+    formatUserError,
+  }
+  context.resetHistoricalImportRecord = extractViewFunction('resetHistoricalImportRecord', context)
+  context.loadHistoricalImportRecord = extractViewFunction('loadHistoricalImportRecord', context)
+  context.reloadHistoricalImportRecord = extractViewFunction('reloadHistoricalImportRecord', context)
+  return {
+    context, reads,
+    load: () => context.loadHistoricalImportRecord(),
+    reload: () => context.reloadHistoricalImportRecord(),
+  }
+}
+
+test('导入记录读取区分成功、404、403 与其他失败，不把无记录当成报错', async () => {
+  const success = mountHistoricalImportRecord()
+  await success.load()
+  assert.deepEqual([...success.reads], ['HIST/1 号'])
+  assert.equal(success.context.historicalImportRecord.value.source_id, 'HIST/1 号')
+  assert.equal(success.context.historicalImportRecord.value.batch_id, 'B-1')
+  assert.equal(success.context.historicalImportRecord.value.mode, 'TAKEOVER')
+  assert.equal(success.context.historicalImportRecordLoading.value, false)
+  assert.equal(success.context.historicalImportRecordError.value, '')
+  assert.equal(success.context.historicalImportRecordForbidden.value, false)
+
+  const missing = mountHistoricalImportRecord({
+    getRecord: async () => { throw Object.assign(new Error('历史导入记录不存在'), { status: 404 }) },
+  })
+  await missing.load()
+  assert.equal(missing.context.historicalImportRecord.value, null)
+  assert.equal(missing.context.historicalImportRecordError.value, '')
+  assert.equal(missing.context.historicalImportRecordForbidden.value, false)
+  assert.equal(missing.context.historicalImportRecordLoading.value, false)
+
+  const forbidden = mountHistoricalImportRecord({
+    getRecord: async () => { throw Object.assign(new Error('资源不在当前授权数据范围内'), { status: 403 }) },
+  })
+  await forbidden.load()
+  assert.equal(forbidden.context.historicalImportRecord.value, null)
+  assert.equal(forbidden.context.historicalImportRecordForbidden.value, true)
+  assert.equal(forbidden.context.historicalImportRecordError.value, '')
+  assert.equal(forbidden.context.historicalImportRecordLoading.value, false)
+
+  const failed = mountHistoricalImportRecord({
+    getRecord: async () => { throw new Error('<html>gateway</html>') },
+  })
+  await failed.load()
+  assert.equal(failed.context.historicalImportRecord.value, null)
+  assert.equal(failed.context.historicalImportRecordForbidden.value, false)
+  assert.match(failed.context.historicalImportRecordError.value, /导入记录读取失败/)
+  assert.doesNotMatch(failed.context.historicalImportRecordError.value, /<html>/)
+  assert.equal(failed.context.historicalImportRecordLoading.value, false)
+})
+
+test('切换项目时重新读取导入记录并丢弃旧项目迟到响应，非历史项目不请求', async () => {
+  const resolvers = {}
+  const state = mountHistoricalImportRecord({
+    getRecord: (sourceID) => new Promise((resolve) => { resolvers[sourceID] = resolve }),
+  })
+  const first = state.reload()
+  assert.deepEqual([...state.reads], ['HIST/1 号'])
+  assert.equal(state.context.historicalImportRecordLoading.value, true)
+
+  state.context.detailProject.value = { id: 'P-2', source_kind: 'HISTORICAL', source_id: 'HIST-2' }
+  const second = state.reload()
+  assert.deepEqual([...state.reads], ['HIST/1 号', 'HIST-2'])
+  assert.equal(state.context.historicalImportRecordLoading.value, true)
+
+  resolvers['HIST-2']({
+    source_id: 'HIST-2', project_id: 'P-2', batch_id: 'B-2', mode: 'ARCHIVED',
+    imported_at: '2026-12-14T08:00:00Z', status: 'REVERTED',
+  })
+  await second
+  assert.equal(state.context.historicalImportRecord.value.source_id, 'HIST-2')
+  assert.equal(state.context.historicalImportRecord.value.batch_id, 'B-2')
+  assert.equal(state.context.historicalImportRecordLoading.value, false)
+
+  resolvers['HIST/1 号']({
+    source_id: 'HIST/1 号', project_id: 'P-1', batch_id: 'B-OLD', mode: 'TAKEOVER',
+    imported_at: '2026-12-13T08:00:00Z', status: 'COMMITTED',
+  })
+  await first
+  assert.equal(state.context.historicalImportRecord.value.source_id, 'HIST-2', '旧项目响应不得覆盖新项目记录')
+  assert.equal(state.context.historicalImportRecord.value.batch_id, 'B-2')
+  assert.equal(state.context.historicalImportRecordLoading.value, false)
+
+  state.context.detailProject.value = { id: 'P-3', source_kind: 'NATIVE', source_id: '' }
+  await state.reload()
+  assert.equal(state.reads.length, 2, '原生项目不得请求历史导入记录')
+  assert.equal(state.context.historicalImportRecord.value, null)
+  assert.equal(state.context.historicalImportRecordError.value, '')
+  assert.equal(state.context.historicalImportRecordForbidden.value, false)
+  assert.equal(state.context.historicalImportRecordLoading.value, false)
+})
+
+test('服务项列表为历史已归档项提供报告文件选择入口并按能力门控', () => {
+  const cellStart = view.indexOf('<td data-label="操作"><button class="pm-link" type="button" @click="navigate(\'implementation\')">看板</button>')
+  assert.ok(cellStart >= 0, '未找到项目详情服务项列表操作列')
+  const cell = view.slice(cellStart, view.indexOf('</td></tr>', cellStart))
+  assert.match(cell, /<label v-if="detailProject\?\.source_kind === 'HISTORICAL' && item\.report_status === 'ARCHIVED' && canCreateProject && historicalProjectImportEnabled"/)
+  assert.match(cell, /class="pm-link pm-report-import"/)
+  assert.match(cell, /:aria-disabled="isHistoricalReportUploading\(item\.id\) \? 'true' : 'false'"/)
+  assert.match(cell, /'导入中…' : '导入报告文件'/)
+  assert.match(cell, /<input type="file" accept="\.pdf,\.png,\.jpg,\.jpeg" :disabled="isHistoricalReportUploading\(item\.id\)"/)
+  assert.match(cell, /@change="onHistoricalReportFileSelected\(item, \$event\)"/)
+  assert.match(view, /const historicalReportUploading = ref\(\{\}\)/)
+  assert.match(view, /function canImportHistoricalReport\(item\) \{\n  return detailProject\.value\?\.source_kind === 'HISTORICAL'\n    && item\?\.report_status === 'ARCHIVED'\n    && canCreateProject\.value\n    && historicalProjectImportEnabled\.value\n\}/)
+  assert.match(view, /await uploadHistoricalReportFile\(item\.id, file\)/)
+  assert.match(view, /await refreshAfterWrite\(\)/)
+  assert.match(view, /showToast\(formatUserError\(error, \{ fallback: '报告文件导入失败，请稍后重试。' \}\), 'error'\)/)
+})
+
+// 用途：构造历史报告文件上传的受控上下文，注入接口、刷新与提示桩件。
+// 参数：overrides 覆盖项目、门控、上传实现。
+// 返回值：上下文、上传参数记录、提示记录与刷新次数读取函数。
+function mountHistoricalReportUpload(overrides = {}) {
+  const uploads = []
+  const toasts = []
+  const counters = { refreshes: 0 }
+  const context = {
+    detailProject: { value: overrides.project ?? { id: 'P-1', source_kind: 'HISTORICAL', source_id: 'HIST-1' } },
+    canCreateProject: { value: overrides.canCreateProject ?? true },
+    historicalProjectImportEnabled: { value: overrides.historicalProjectImportEnabled ?? true },
+    historicalReportUploading: { value: {} },
+    uploadHistoricalReportFile: async (itemID, file) => {
+      uploads.push([itemID, file])
+      if (overrides.upload) return overrides.upload(itemID, file)
+      return { ok: true }
+    },
+    refreshAfterWrite: async () => { counters.refreshes += 1 },
+    showToast: (message, tone = 'success') => { toasts.push([message, tone]) },
+    formatUserError,
+  }
+  for (const name of [
+    'isHistoricalReportUploading', 'setHistoricalReportUploading', 'canImportHistoricalReport',
+    'historicalReportFileError', 'onHistoricalReportFileSelected',
+  ]) context[name] = extractViewFunction(name, context)
+  return { context, uploads, toasts, refreshes: () => counters.refreshes }
+}
+
+test('历史已归档服务项选择文件后直接上传，按行加锁并在成功后刷新', async () => {
+  const item = { id: 'SI-ARCHIVED', project_id: 'P-1', report_status: 'ARCHIVED' }
+  let finish
+  const state = mountHistoricalReportUpload({ upload: () => new Promise((resolve) => { finish = resolve }) })
+  const input = { files: [{ name: '历史报告.pdf', size: 1024, type: 'application/pdf' }], value: 'C:\\fakepath\\历史报告.pdf' }
+  const pending = state.context.onHistoricalReportFileSelected(item, { target: input })
+  assert.equal(input.value, '', '选择后清空文件输入，允许重新选择同一文件')
+  assert.equal(state.uploads.length, 1)
+  assert.equal(state.uploads[0][0], 'SI-ARCHIVED')
+  assert.equal(state.uploads[0][1].name, '历史报告.pdf')
+  assert.equal(state.context.isHistoricalReportUploading(item.id), true)
+  assert.match(view, /:class="\{ 'is-busy': isHistoricalReportUploading\(item\.id\) \}"/)
+
+  // 当前行上传在途时再次触发 change 不得重复上传；其它行仍可独立上传。
+  await state.context.onHistoricalReportFileSelected(item, {
+    target: { files: [{ name: '重复.pdf', size: 10, type: 'application/pdf' }], value: 'dup' },
+  })
+  assert.equal(state.uploads.length, 1)
+  assert.equal(state.context.isHistoricalReportUploading('SI-OTHER'), false)
+
+  finish({ ok: true })
+  await pending
+  assert.equal(state.context.isHistoricalReportUploading(item.id), false)
+  assert.equal(state.refreshes(), 1, '上传成功后必须刷新工作区/详情')
+  assert.equal(state.toasts.at(-1)[1], 'success')
+  assert.match(state.toasts.at(-1)[0], /报告文件已导入/)
+})
+
+test('历史报告文件上传失败给出可读提示并释放当前行 loading，校验失败不发请求', async () => {
+  const item = { id: 'SI-ARCHIVED', project_id: 'P-1', report_status: 'ARCHIVED' }
+  const failed = mountHistoricalReportUpload({
+    upload: async () => { throw new Error('<html>gateway</html>') },
+  })
+  await failed.context.onHistoricalReportFileSelected(item, {
+    target: { files: [{ name: 'report.pdf', size: 10, type: 'application/pdf' }], value: 'x' },
+  })
+  assert.equal(failed.uploads.length, 1)
+  assert.equal(failed.context.isHistoricalReportUploading(item.id), false)
+  assert.equal(failed.refreshes(), 0)
+  assert.equal(failed.toasts[0][1], 'error')
+  assert.match(failed.toasts[0][0], /报告文件导入失败/)
+  assert.doesNotMatch(failed.toasts[0][0], /<html>/)
+
+  const invalid = mountHistoricalReportUpload()
+  await invalid.context.onHistoricalReportFileSelected(item, {
+    target: { files: [{ name: 'report.exe', size: 10, type: 'application/octet-stream' }], value: 'x' },
+  })
+  assert.equal(invalid.uploads.length, 0)
+  assert.equal(invalid.toasts[0][1], 'warning')
+  assert.match(invalid.toasts[0][0], /仅支持 PDF、PNG、JPEG/)
+  await invalid.context.onHistoricalReportFileSelected(item, {
+    target: { files: [{ name: 'big.pdf', size: 20 * 1024 * 1024 + 1, type: 'application/pdf' }], value: 'x' },
+  })
+  assert.equal(invalid.uploads.length, 0)
+  assert.equal(invalid.toasts[1][1], 'warning')
+  assert.match(invalid.toasts[1][0], /不能超过 20MB/)
+  // 取消文件选择不提示也不发请求。
+  await invalid.context.onHistoricalReportFileSelected(item, { target: { files: [], value: '' } })
+  assert.equal(invalid.toasts.length, 2)
+  assert.equal(invalid.uploads.length, 0)
+
+  // 门控失效、非历史项目或非已归档服务项均不得上传。
+  const guarded = [
+    mountHistoricalReportUpload({ historicalProjectImportEnabled: false }),
+    mountHistoricalReportUpload({ canCreateProject: false }),
+    mountHistoricalReportUpload({ project: { id: 'P-1', source_kind: 'NATIVE' } }),
+  ]
+  for (const state of guarded) {
+    await state.context.onHistoricalReportFileSelected(item, {
+      target: { files: [{ name: 'report.pdf', size: 10, type: 'application/pdf' }], value: 'x' },
+    })
+    assert.equal(state.uploads.length, 0)
+    assert.equal(state.toasts[0][1], 'warning')
+  }
+  const notArchived = mountHistoricalReportUpload()
+  await notArchived.context.onHistoricalReportFileSelected(
+    { ...item, report_status: 'COMPILING' },
+    { target: { files: [{ name: 'report.pdf', size: 10, type: 'application/pdf' }], value: 'x' } },
+  )
+  assert.equal(notArchived.uploads.length, 0)
+  assert.equal(notArchived.toasts[0][1], 'warning')
+})
+
+// 用途：在页面模板语法树中按样式类定位真实片段，避免复制业务模板。
+// 参数：className 为目标样式类；root 为查找起点。
+// 返回值：命中的模板元素；不存在时返回 undefined。
+function findViewElement(className, root = viewTemplateAST) {
+  if (root.type === 1 && root.props.some((prop) => prop.name === 'class'
+    && prop.value?.content.split(/\s+/).includes(className))) return root
+  for (const child of root.children || []) {
+    const found = findViewElement(className, child)
+    if (found) return found
+  }
+  return undefined
+}
+
+// 用途：用真实页面片段做 SSR，核验条件分支实际渲染结果而不是只匹配源码字符串。
+// 参数：className 为片段样式类；values 为片段求值所需的响应式值与函数。
+// 返回值：渲染出的 HTML。
+async function renderViewFragment(className, values) {
+  const node = findViewElement(className)
+  assert.ok(node, `未找到模板片段 ${className}`)
+  const render = new Function('Vue', compile(node.loc.source,
+    { mode: 'function', prefixIdentifiers: true }).code)(Vue)
+  return renderToString(Vue.createSSRApp({ setup: () => ({ ...values }), render }))
+}
+
+// 用途：构造导入记录区块的渲染上下文。
+// 参数：overrides 覆盖加载/无权限/错误/记录等分支状态。
+// 返回值：可交给 renderViewFragment 的上下文值。
+function importRecordValues(overrides = {}) {
+  return {
+    detailTab: 'import-record',
+    detailProject: { source_kind: 'HISTORICAL' },
+    historicalImportRecordLoading: false,
+    historicalImportRecordForbidden: false,
+    historicalImportRecordError: '',
+    historicalImportRecord: {
+      source_id: 'HIST/2026 号', project_id: 'P-1', batch_id: 'BATCH-001', mode: 'TAKEOVER',
+      imported_at: '2026-12-15T02:00:00Z', status: 'COMMITTED',
+    },
+    formatBusinessDateTime,
+    historicalImportRecordModeLabel: (value) => ({ ARCHIVED: '已完结', TAKEOVER: '进行中', TERMINATED: '已终止', DISPLAY_ONLY: '仅展示' }[value] || value || '—'),
+    historicalImportRecordStatusLabel: (value) => ({ COMMITTED: '已导入', REVERTED: '已撤销' }[value] || value || '—'),
+    loadHistoricalImportRecord: () => {},
+    ...overrides,
+  }
+}
+
+test('导入记录区块实际渲染五要素、中文档位、北京时间及加载/空态/无权限分支', async () => {
+  const filled = await renderViewFragment('pm-import-record', importRecordValues())
+  for (const text of ['原始编号', '导入批次', '档位', '导入时间', '批次状态', 'HIST/2026 号', 'BATCH-001', '进行中', '2026-12-15 10:00', '已导入']) {
+    assert.ok(filled.includes(text), `导入记录区块缺少 ${text}`)
+  }
+  for (const [label, value] of [['ARCHIVED', '已完结'], ['TERMINATED', '已终止'], ['DISPLAY_ONLY', '仅展示']]) {
+    const html = await renderViewFragment('pm-import-record', importRecordValues({
+      historicalImportRecord: { ...importRecordValues().historicalImportRecord, mode: label, status: 'REVERTED' },
+    }))
+    assert.ok(html.includes(value), `档位 ${label} 应显示为 ${value}`)
+    assert.ok(html.includes('已撤销'), `REVERTED 应显示为已撤销`)
+  }
+  const loading = await renderViewFragment('pm-import-record', importRecordValues({ historicalImportRecordLoading: true, historicalImportRecord: null }))
+  assert.match(loading, /正在读取导入记录/)
+  assert.ok(!loading.includes('暂无导入记录'))
+  const forbidden = await renderViewFragment('pm-import-record', importRecordValues({ historicalImportRecordForbidden: true, historicalImportRecord: null }))
+  assert.ok(forbidden.includes('暂无权限查看导入记录'))
+  assert.ok(!forbidden.includes('原始编号'))
+  const empty = await renderViewFragment('pm-import-record', importRecordValues({ historicalImportRecord: null }))
+  assert.ok(empty.includes('暂无导入记录'))
+  const failed = await renderViewFragment('pm-import-record', importRecordValues({
+    historicalImportRecord: null, historicalImportRecordError: '导入记录读取失败，请稍后重试。',
+  }))
+  assert.ok(failed.includes('导入记录读取失败，请稍后重试。'))
+  assert.ok(failed.includes('重试'))
+  const native = await renderViewFragment('pm-import-record', importRecordValues({
+    detailProject: { source_kind: 'NATIVE' },
+  }))
+  assert.equal(native.trim(), '<!--v-if-->', '非历史项目不应渲染导入记录区块')
+})
+
+// 用途：构造服务项列表表格片段的渲染上下文，仅覆盖历史报告文件入口。
+// 参数：overrides 覆盖服务项列表、项目来源与门控值。
+// 返回值：可交给 renderViewFragment 的上下文值。
+function detailItemsValues(overrides = {}) {
+  return {
+    detailItems: [{
+      id: 'SI-ARCHIVED', project_id: 'P-1', site: '甲场所', batch: '第一批次', category: '等保测评',
+      special_method: '', special: '', status: '已完成', report_status: 'ARCHIVED',
+      planned_start: '', planned_end: '',
+    }],
+    detailProject: { source_kind: 'HISTORICAL' },
+    canCreateProject: true,
+    historicalProjectImportEnabled: true,
+    isHistoricalReportUploading: () => false,
+    onHistoricalReportFileSelected: () => {},
+    serviceItemStatusBadges: () => [],
+    isEmbeddedPenetrationItem: () => false,
+    penetrationPackageLabel: () => '',
+    specialMethodLabel: {},
+    reportStatusLabel: { ARCHIVED: '已归档' },
+    formatBusinessDate: () => '',
+    navigate: () => {},
+    projectAllowsNode: () => false,
+    canRevokeExecution: false, canRevokeTeam: false, canManageDecomposition: false, saving: false,
+    revokeSelectedAssignment: () => {}, returnSelectedToDecomposition: () => {},
+    ...overrides,
+  }
+}
+
+test('服务项列表实际渲染报告文件选择入口：历史且已归档可见，按门控隐藏，上传中禁用当前行', async () => {
+  const visible = await renderViewFragment('pm-detail-items', detailItemsValues())
+  assert.ok(visible.includes('导入报告文件'))
+  assert.match(visible, /type="file"[^>]*accept="\.pdf,\.png,\.jpg,\.jpeg"/)
+  assert.match(visible, /aria-label="为服务项 SI-ARCHIVED 导入报告文件"/)
+
+  for (const override of [
+    { detailProject: { source_kind: 'NATIVE' } },
+    { detailProject: { source_kind: 'CONTRACT' } },
+    { canCreateProject: false },
+    { historicalProjectImportEnabled: false },
+    { detailItems: [{ ...detailItemsValues().detailItems[0], report_status: 'COMPILING' }] },
+    { detailItems: [{ ...detailItemsValues().detailItems[0], report_status: 'REVIEWED' }] },
+  ]) {
+    const hidden = await renderViewFragment('pm-detail-items', detailItemsValues(override))
+    assert.ok(!hidden.includes('导入报告文件'), '不满足历史已归档与能力门控时必须隐藏入口')
+    assert.ok(!hidden.includes('pm-report-import'), '不满足条件时不得渲染上传控件')
+  }
+
+  const busy = await renderViewFragment('pm-detail-items', detailItemsValues({
+    isHistoricalReportUploading: (itemID) => itemID === 'SI-ARCHIVED',
+  }))
+  assert.ok(busy.includes('导入中…'))
+  assert.doesNotMatch(busy, />\s*导入报告文件\s*</, '上传中按钮文案应切换为导入中…')
+  assert.match(busy, /class="[^"]*pm-report-import[^"]*is-busy[^"]*"/)
+  assert.match(busy, /<input type="file"[^>]*disabled[^>]*aria-label="为服务项 SI-ARCHIVED 导入报告文件"/)
+  assert.match(busy, /aria-disabled="true"/)
 })

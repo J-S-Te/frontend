@@ -1536,3 +1536,20 @@ export function getHistoricalImportSetting() {
 export function setHistoricalImportSetting(payload) {
   return request('/history-import/setting', { method: 'PUT', body: JSON.stringify(payload) })
 }
+
+// 用途：读取单个历史项目的导入记录。
+// 参数：sourceID 为历史项目原始编号，需整体编码后放入路径。
+// 返回值：{ source_id, project_id, batch_id, mode, imported_at, status }；404 表示无记录，403 表示无权限。
+export function getHistoricalImportRecord(sourceID) {
+  return request(`/history-import/projects/${encodeURIComponent(sourceID)}/record`)
+}
+
+// 用途：为历史项目已归档服务项导入报告文件（PDF/PNG/JPEG，≤20MB）。
+// 参数：itemID 为服务项内部 ID；file 为用户选择的报告文件。
+// 返回值：上传回执；请求头沿用统一 request 对 FormData 的处理，不手工指定 Content-Type。
+export function uploadHistoricalReportFile(itemID, file) {
+  const formData = new FormData()
+  formData.append('item_id', itemID)
+  formData.append('file', file)
+  return request('/history-import/report-files', { method: 'POST', body: formData })
+}

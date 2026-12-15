@@ -234,6 +234,8 @@ import {
   reviseHistoricalProject,
   getHistoricalImportSetting,
   setHistoricalImportSetting,
+  getHistoricalImportRecord,
+  uploadHistoricalReportFile,
 } from '@/modules/project_management/api/projectManagement'
 import '@/modules/platform/styles/console.css'
 import '@/modules/project_management/styles/project-management.css'
@@ -3153,7 +3155,7 @@ const detailItems = computed(() => detailProject.value ? serviceItems.value.filt
 const detailEvents = computed(() => detailProject.value ? projectEvents(detailProject.value) : [])
 const detailPendingDeviations = computed(() => pendingDeviations.value.filter((event) => detailItems.value.some((item) => item.id === event.service_item_id)))
 const detailTab = ref('items')
-const detailTabKeys = new Set(['items', 'plan', 'report', 'events', 'exceptions', 'cost', 'archive'])
+const detailTabKeys = new Set(['items', 'plan', 'report', 'events', 'exceptions', 'cost', 'archive', 'import-record'])
 useUrlFilterState({
   route,
   router,
@@ -3168,7 +3170,156 @@ const detailTabs = computed(() => [
   { key: 'exceptions', label: '异常记录', count: detailPendingDeviations.value.length },
   { key: 'cost', label: '费用', count: null },
   { key: 'archive', label: '档案', count: null },
+  ...(detailProject.value?.source_kind === 'HISTORICAL'
+    ? [{ key: 'import-record', label: '导入记录', count: null }]
+    : []),
 ])
+
+// 导入记录页签只属于历史项目：从历史项目切到其它来源或直达非历史项目时回退到服务项拆解。
+watch([detailTab, () => detailProject.value?.id, () => detailProject.value?.source_kind], ([tab]) => {
+  if (tab !== 'import-record' || !detailProject.value) return
+  if (detailProject.value.source_kind !== 'HISTORICAL') detailTab.value = 'items'
+}, { immediate: true })
+
+// 历史项目导入记录：展示原始编号、导入批次、档位、导入时间与批次状态。
+// 读取只跟随当前详情项目；切换项目或离开历史来源时，旧项目的迟到响应必须整体作废。
+const historicalImportRecord = ref(null)
+const historicalImportRecordLoading = ref(false)
+const historicalImportRecordError = ref('')
+const historicalImportRecordForbidden = ref(false)
+const historicalImportRecordScope = createRequestScope()
+
+// 档位与批次状态只做展示映射；未知值原样显示，避免把新状态误标成成功。
+function historicalImportRecordModeLabel(value) {
+  return ({ ARCHIVED: '已完结', TAKEOVER: '进行中', TERMINATED: '已终止', DISPLAY_ONLY: '仅展示' }[value]) || value || '—'
+}
+function historicalImportRecordStatusLabel(value) {
+  return ({ COMMITTED: '已导入', REVERTED: '已撤销' }[value]) || value || '—'
+}
+
+// 用途：清空导入记录并作废在途读取，避免旧项目内容留在新项目下。
+// 参数：无。
+// 返回值：无。
+function resetHistoricalImportRecord() {
+  historicalImportRecordScope.invalidate()
+  historicalImportRecord.value = null
+  historicalImportRecordLoading.value = false
+  historicalImportRecordError.value = ''
+  historicalImportRecordForbidden.value = false
+}
+
+// 用途：读取当前历史项目的导入记录；404 视为暂无记录，403 仅显示无权限提示，其它失败保留可读原因。
+// 参数：无，读取 detailProject 的 source_id。
+// 返回值：异步完成；非当前票据的响应不更新数据、加载态与错误。
+async function loadHistoricalImportRecord() {
+  const project = detailProject.value
+  if (!project || project.source_kind !== 'HISTORICAL' || !project.source_id) {
+    resetHistoricalImportRecord()
+    return
+  }
+  const ticket = historicalImportRecordScope.begin(`HISTORICAL_IMPORT_RECORD:${project.id}:${project.source_id}`)
+  historicalImportRecordLoading.value = true
+  historicalImportRecordError.value = ''
+  historicalImportRecordForbidden.value = false
+  historicalImportRecord.value = null
+  try {
+    const record = await getHistoricalImportRecord(project.source_id)
+    if (!historicalImportRecordScope.isCurrent(ticket)) return
+    historicalImportRecord.value = record && typeof record === 'object' && !Array.isArray(record) ? record : null
+  } catch (failure) {
+    if (!historicalImportRecordScope.isCurrent(ticket)) return
+    historicalImportRecord.value = null
+    const status = Number(failure?.status) || 0
+    if (status === 404) return
+    if (status === 403) { historicalImportRecordForbidden.value = true; return }
+    historicalImportRecordError.value = formatUserError(failure, { fallback: '导入记录读取失败，请稍后重试。' })
+  } finally {
+    if (historicalImportRecordScope.isCurrent(ticket)) historicalImportRecordLoading.value = false
+  }
+}
+
+// 用途：项目切换或来源变化后按当前项目重新读取导入记录。
+// 参数：无，响应 detailProject 的 id/source_kind/source_id 变化。
+// 返回值：读取 Promise；非历史项目直接清空且不发请求。
+function reloadHistoricalImportRecord() {
+  if (detailProject.value?.source_kind !== 'HISTORICAL') {
+    resetHistoricalImportRecord()
+    return Promise.resolve()
+  }
+  return loadHistoricalImportRecord()
+}
+watch(
+  [() => detailProject.value?.id, () => detailProject.value?.source_kind, () => detailProject.value?.source_id],
+  reloadHistoricalImportRecord,
+  { immediate: true },
+)
+
+// 历史报告文件导入：仅历史来源且报告已归档的服务项可用，并按页面既有历史导入入口同权门控。
+const historicalReportUploading = ref({})
+
+// 用途：判断某服务项是否有历史报告文件正在上传，用于锁定当前行的文件选择入口。
+// 参数：itemID 为服务项内部 ID。
+// 返回值：true 表示该行上传在途。
+function isHistoricalReportUploading(itemID) {
+  return Boolean(historicalReportUploading.value[itemID])
+}
+
+// 用途：按服务项同步上传在途标记，保留其它行已有的并发上传状态。
+// 参数：itemID 为服务项内部 ID；busy 表示开始或结束。
+// 返回值：无。
+function setHistoricalReportUploading(itemID, busy) {
+  const next = { ...historicalReportUploading.value }
+  if (busy) next[itemID] = true
+  else delete next[itemID]
+  historicalReportUploading.value = next
+}
+
+// 用途：判断当前详情里的服务项是否允许导入历史报告文件；模板与提交动作共用同一门控。
+// 参数：item 为待上传的服务项。
+// 返回值：历史来源、报告已归档、创建能力与历史导入开关均满足时为 true。
+function canImportHistoricalReport(item) {
+  return detailProject.value?.source_kind === 'HISTORICAL'
+    && item?.report_status === 'ARCHIVED'
+    && canCreateProject.value
+    && historicalProjectImportEnabled.value
+}
+
+// 用途：选择后先校验扩展名/类型与 20MB 上限，减少无效上传；最终仍由服务端校验。
+// 参数：file 为用户选择文件。
+// 返回值：可读的拒绝原因；通过时为空串。
+function historicalReportFileError(file) {
+  const name = String(file?.name || '')
+  const type = String(file?.type || '').toLowerCase()
+  const allowedType = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg'].includes(type)
+  if (!/\.(pdf|png|jpe?g)$/i.test(name) && !allowedType) return '仅支持 PDF、PNG、JPEG 格式的报告文件'
+  if (Number(file?.size) > 20 * 1024 * 1024) return '报告文件不能超过 20MB'
+  return ''
+}
+
+// 用途：历史项目已归档服务项选中文件后立即上传，成功后提示并刷新工作区/详情。
+// 参数：item 为当前行服务项；event 为文件选择事件。
+// 返回值：无；校验失败给出提示且不上传，接口失败使用可读错误提示并释放当前行 loading。
+async function onHistoricalReportFileSelected(item, event) {
+  const input = event?.target
+  const file = input?.files?.[0] || null
+  // 清空文件输入使同一文件可再次选择；开始上传前已持有 file 引用。
+  if (input) input.value = ''
+  if (!file) return
+  if (!canImportHistoricalReport(item)) { showToast('当前项目或服务项不允许导入报告文件', 'warning'); return }
+  if (isHistoricalReportUploading(item.id)) return
+  const invalid = historicalReportFileError(file)
+  if (invalid) { showToast(invalid, 'warning'); return }
+  setHistoricalReportUploading(item.id, true)
+  try {
+    await uploadHistoricalReportFile(item.id, file)
+    showToast('报告文件已导入')
+    await refreshAfterWrite()
+  } catch (error) {
+    showToast(formatUserError(error, { fallback: '报告文件导入失败，请稍后重试。' }), 'error')
+  } finally {
+    setHistoricalReportUploading(item.id, false)
+  }
+}
 
 // 关注条只提示可行动项：待排期、待评审偏离、盖章合同缺失。
 const detailAttention = computed(() => {
@@ -5095,6 +5246,13 @@ onBeforeUnmount(() => {
                   </td>
                   <td data-label="报告 / 计划"><span>{{ item.report_status ? (reportStatusLabel[item.report_status] || item.report_status) : '—' }}</span><span class="pm-cell-sub">{{ item.planned_start ? formatBusinessDate(item.planned_start) + ' ~ ' + formatBusinessDate(item.planned_end) : '待排期' }}</span></td>
                   <td data-label="操作"><button class="pm-link" type="button" @click="navigate('implementation')">看板</button>
+                  <label v-if="detailProject?.source_kind === 'HISTORICAL' && item.report_status === 'ARCHIVED' && canCreateProject && historicalProjectImportEnabled"
+                    class="pm-link pm-report-import" :class="{ 'is-busy': isHistoricalReportUploading(item.id) }"
+                    :aria-disabled="isHistoricalReportUploading(item.id) ? 'true' : 'false'">
+                    {{ isHistoricalReportUploading(item.id) ? '导入中…' : '导入报告文件' }}
+                    <input type="file" accept=".pdf,.png,.jpg,.jpeg" :disabled="isHistoricalReportUploading(item.id)"
+                      :aria-label="`为服务项 ${item.id} 导入报告文件`" @change="onHistoricalReportFileSelected(item, $event)" />
+                  </label>
                   <template v-if="item.status === '待分配' && projectAllowsNode(item, 'allocation')">
                     <button v-if="canRevokeExecution && item.project_manager_id" class="pm-link"
                       type="button" :disabled="saving"
@@ -5134,6 +5292,23 @@ onBeforeUnmount(() => {
                 <tr v-for="item in detailItems" :key="item.id"><td class="mono" data-label="服务项">{{ item.id }}</td><td data-label="报告状态">{{ item.report_status ? (reportStatusLabel[item.report_status] || item.report_status) : '—' }}</td><td data-label="计划完成">{{ item.planned_end ? formatBusinessDate(item.planned_end) : '待排期' }}</td><td data-label="操作"><button class="pm-link" @click="navigate('reports')">查看报告</button></td></tr>
                 <tr v-if="!detailItems.length"><td colspan="4" class="pm-empty-mini">该项目暂无服务项</td></tr>
               </tbody></table></div>
+            </article>
+            <article v-if="detailTab === 'import-record' && detailProject.source_kind === 'HISTORICAL'" class="pm-panel pm-import-record">
+              <header><div><p class="pm-panel-kicker">历史导入</p><h2>导入记录</h2></div></header>
+              <div v-if="historicalImportRecordLoading" class="pm-empty-mini" role="status">正在读取导入记录…</div>
+              <div v-else-if="historicalImportRecordForbidden" class="pm-empty-mini" role="status">暂无权限查看导入记录</div>
+              <div v-else-if="historicalImportRecordError" class="pm-inline-alert danger" role="alert">
+                {{ historicalImportRecordError }}
+                <button type="button" class="pm-link" @click="loadHistoricalImportRecord">重试</button>
+              </div>
+              <dl v-else-if="historicalImportRecord" class="pm-detail-summary">
+                <div><dt>原始编号</dt><dd class="mono">{{ historicalImportRecord.source_id || '—' }}</dd></div>
+                <div><dt>导入批次</dt><dd class="mono">{{ historicalImportRecord.batch_id || '—' }}</dd></div>
+                <div><dt>档位</dt><dd>{{ historicalImportRecordModeLabel(historicalImportRecord.mode) }}</dd></div>
+                <div><dt>导入时间</dt><dd>{{ historicalImportRecord.imported_at ? (formatBusinessDateTime(historicalImportRecord.imported_at) || '—') : '—' }}</dd></div>
+                <div><dt>批次状态</dt><dd><span class="pm-badge" :class="historicalImportRecord.status === 'COMMITTED' ? 'green' : 'neutral'">{{ historicalImportRecordStatusLabel(historicalImportRecord.status) }}</span></dd></div>
+              </dl>
+              <div v-else class="pm-empty-mini" role="status">暂无导入记录</div>
             </article>
             <article v-if="detailTab === 'events'" class="pm-panel">
               <header><div><p class="pm-panel-kicker">交付事件</p><h2>交付动态</h2></div><span>最近 {{ detailEvents.length }} 条</span></header>
@@ -6043,4 +6218,8 @@ onBeforeUnmount(() => {
   .pm-resource-review-body { max-height: 70vh; padding-inline: 8px; }
 }
 .pm-shell-content { max-width: none; padding: 0; }
+.pm-report-import { display: inline-flex; align-items: center; position: relative; cursor: pointer; }
+.pm-report-import.is-busy { cursor: progress; opacity: .58; pointer-events: none; }
+.pm-report-import input { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; overflow: hidden; }
+.pm-report-import:focus-within { outline: 3px solid color-mix(in srgb, var(--pm-primary) 28%, transparent); outline-offset: 2px; }
 </style>
