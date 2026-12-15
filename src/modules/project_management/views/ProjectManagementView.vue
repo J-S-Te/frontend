@@ -417,9 +417,16 @@ const createOpen = ref(false)
 const nativeCreateOpen = ref(false)
 const historicalImportOpen = ref(false)
 const historicalBatchOpen = ref(false)
-// 历史项目更正表单：只改描述性字段，保存时带当前项目版本做乐观锁。
+// 历史导入/批次撤销的在途标记由子对话框上报：写请求未完成时 Esc 不得卸载对话框，
+// 否则请求继续执行而成功/失败反馈、completed/reverted 事件会随组件卸载丢失。
+const historicalImportBusy = ref(false)
+const historicalBatchBusy = ref(false)
+// 历史项目更正表单：只改描述性字段，保存时按打开时冻结的项目版本做乐观锁。
 const historicalReviseOpen = ref(false)
 const historicalReviseForm = ref({ name: '', customer: '', due: '', team: '', category: '' })
+// 打开更正表单时冻结的项目身份、历史项目编号与版本；提交只使用这里的值，
+// 避免 SSE 刷新或路由切换后用旧字段覆盖并发更新、甚至把 A 项目字段写到 B 项目。
+const historicalReviseSnapshot = ref(null)
 const historicalReviseError = ref('')
 const nativeScopeProjectID = ref('')
 const nativeScopeLocked = ref(false)
@@ -1660,19 +1667,42 @@ const {
   session,
   loader: getProjectCreationCapabilities,
 })
+// 历史项目更正与导入入口同权：既要有项目创建能力，也要服务端已启用历史导入能力。
+const canReviseHistorical = computed(() => canCreateProject.value && historicalProjectImportEnabled.value)
 watch([canCreateProject, nativeProjectEnabled, historicalProjectImportEnabled], ([allowed, enabled, historicalOn]) => {
   if (!allowed || !enabled) nativeCreateOpen.value = false
   if (!allowed || !historicalOn) {
     historicalImportOpen.value = false
     historicalBatchOpen.value = false
+    historicalImportBusy.value = false
+    historicalBatchBusy.value = false
+    historicalReviseOpen.value = false
+    historicalReviseSnapshot.value = null
   }
 })
+
+// 用途：关闭历史导入向导并复位在途标记，避免子组件卸载后残留忙碌状态挡住后续 Esc。
+// 参数：无。
+// 返回值：无。
+function onHistoricalImportClosed() {
+  historicalImportOpen.value = false
+  historicalImportBusy.value = false
+}
+
+// 用途：关闭导入批次对话框并复位在途标记；撤销在途时由子组件本地守卫阻止关闭。
+// 参数：无。
+// 返回值：无。
+function onHistoricalImportBatchClosed() {
+  historicalBatchOpen.value = false
+  historicalBatchBusy.value = false
+}
 
 // 用途：历史导入完成后收起向导并刷新工作区，让新项目立刻出现在列表。
 // 参数：无。
 // 返回值：异步刷新；失败不覆盖已成功的导入结果。
 function onHistoricalImportCompleted() {
   historicalImportOpen.value = false
+  historicalImportBusy.value = false
   void loadWorkspace({ reportError: false })
 }
 
@@ -1683,12 +1713,12 @@ function onHistoricalImportReverted() {
   void loadWorkspace({ reportError: false })
 }
 
-// 用途：打开历史项目更正表单，带入当前描述性字段；项目版本在提交时重新读取。
+// 用途：打开历史项目更正表单，带入当前描述性字段，并冻结项目身份、历史编号与版本。
 // 参数：无。
-// 返回值：无；非历史来源或缺少外部编号时不打开。
+// 返回值：无；非历史来源、缺少项目/外部编号或没有更正能力时不打开。
 function openHistoricalRevision() {
   const project = detailProject.value
-  if (!project || project.source_kind !== 'HISTORICAL' || !project.source_id) return
+  if (!canReviseHistorical.value || !project || project.source_kind !== 'HISTORICAL' || !project.id || !project.source_id) return
   historicalReviseForm.value = {
     name: project.name || '',
     customer: project.customer || '',
@@ -1696,17 +1726,36 @@ function openHistoricalRevision() {
     team: project.team || '',
     category: project.category || '',
   }
+  // 打开即冻结乐观锁依据：提交时即使版本/项目已被刷新，也只使用这里的身份与版本。
+  historicalReviseSnapshot.value = {
+    projectId: project.id,
+    sourceId: project.source_id,
+    version: Number(project.version) || 0,
+  }
   historicalReviseError.value = ''
   historicalReviseOpen.value = true
 }
 
-// 用途：提交历史项目更正，成功后刷新工作区；版本冲突等失败按可读原因提示。
+// 用途：提交历史项目更正（仅用打开时冻结的身份/编号/版本），成功后刷新工作区；版本冲突等失败按可读原因提示。
 // 参数：无。
 // 返回值：异步完成；失败保留用户已填写内容供核对重试。
 async function submitHistoricalRevision() {
   if (saving.value || !historicalReviseOpen.value) return
+  const snapshot = historicalReviseSnapshot.value
+  if (!snapshot) {
+    historicalReviseError.value = '更正会话已失效，请关闭后重新打开更正表单。'
+    return
+  }
   const project = detailProject.value
-  if (!project || project.source_kind !== 'HISTORICAL' || !project.source_id) {
+  // 打开后当前详情切换到了另一个项目（或已失效）时，绝不把旧项目字段写到新项目。
+  if (!project || project.id !== snapshot.projectId) {
+    historicalReviseOpen.value = false
+    historicalReviseSnapshot.value = null
+    historicalReviseError.value = '当前项目已切换或失效，本次更正未提交，请重新打开更正表单。'
+    showToast('当前项目已切换或失效，本次更正未提交，请重新打开更正表单。', 'error')
+    return
+  }
+  if (project.source_kind !== 'HISTORICAL' || !project.source_id) {
     historicalReviseError.value = '当前项目不是可更正的历史导入项目，请刷新后重试。'
     return
   }
@@ -1720,15 +1769,18 @@ async function submitHistoricalRevision() {
   saving.value = true
   historicalReviseError.value = ''
   try {
-    await reviseHistoricalProject(project.source_id, {
+    // 版本与历史编号都取打开时冻结的快照：SSE 刷新导致版本变化时仍按旧版本提交，
+    // 由服务端乐观锁拒绝过期写入，而不是静默覆盖并发更新。
+    await reviseHistoricalProject(snapshot.sourceId, {
       name,
       customer,
       due: String(form.due ?? '').trim(),
       team: String(form.team ?? '').trim(),
       category: String(form.category ?? '').trim(),
-      expected_version: Number(project.version) || 0,
+      expected_version: snapshot.version,
     })
     historicalReviseOpen.value = false
+    historicalReviseSnapshot.value = null
     showToast('历史项目信息已更正')
     await loadWorkspace({ reportError: false })
   } catch (failure) {
@@ -2962,6 +3014,25 @@ watch([
   canReadNativeProjectScope,
 ], () => { nativeScopeProjectID.value = ''; nativeScopeLocked.value = false })
 
+// 更正表单打开期间当前项目被切换（路由/刷新）且不在提交中时立即收起，
+// 避免旧项目字段继续显示或误提交到新项目；提交中的结果由请求自身回执处理。
+watch([() => detailProject.value?.id, saving], ([currentID, isSaving]) => {
+  if (!historicalReviseOpen.value || isSaving) return
+  const snapshot = historicalReviseSnapshot.value
+  if (!snapshot || currentID === snapshot.projectId) return
+  historicalReviseOpen.value = false
+  historicalReviseSnapshot.value = null
+  historicalReviseError.value = ''
+  showToast('当前项目已切换，更正表单已关闭，请重新打开。', 'error')
+})
+// 打开后同一项目版本被并发刷新时在表单内提示；提交仍发送打开时冻结的版本，由服务端乐观锁判定。
+const historicalReviseVersionChanged = computed(() => {
+  const snapshot = historicalReviseSnapshot.value
+  if (!historicalReviseOpen.value || !snapshot) return false
+  return detailProject.value?.id === snapshot.projectId
+    && (Number(detailProject.value?.version) || 0) !== snapshot.version
+})
+
 // 用途：刷新已提交的原生范围与服务项，不重发提案或审批。
 // 参数：change为真实持久提案回执。
 // 返回值：异步完成；读取失败保留既有已保存提示。
@@ -4131,8 +4202,9 @@ function exportProjects() {
 // 参数：无。
 // 返回值：确实关闭一个弹层时为true。
 function closeActiveOverlay() {
-  // 关账请求在途时不允许 ESC 关闭，避免用户以为已取消而重复提交。
-  if (saving.value || closureSaving.value) return false
+  // 关账请求、历史导入提交或批次撤销在途时不允许 ESC 关闭，避免用户以为已取消而重复提交，
+  // 也避免写请求继续执行却丢失子对话框的成功/失败反馈与 completed/reverted 事件。
+  if (saving.value || closureSaving.value || historicalImportBusy.value || historicalBatchBusy.value) return false
   if (openMulti.value) { openMulti.value = ''; return true }
   if (resourceUsageDialog.value) { closeResourceUsage(); return true }
   if (planEquipmentPickerOpen.value) { planEquipmentPickerOpen.value = false; return true }
@@ -4870,7 +4942,7 @@ onBeforeUnmount(() => {
               <button v-else type="button" class="pm-button" disabled :title="detailSupplementClosure.reason">补充协议关账</button>
             </section>
             <article class="pm-panel">
-              <header><div><p class="pm-panel-kicker">项目概览</p><h2>{{ detailProject.id }} · {{ detailProject.customer }}</h2></div><div class="pm-actions"><button v-if="detailProject.source_kind === 'HISTORICAL'" type="button" class="pm-button" :disabled="saving" @click="openHistoricalRevision">更正信息</button><span class="pm-badge neutral">{{ detailProject.status }}</span></div></header>
+              <header><div><p class="pm-panel-kicker">项目概览</p><h2>{{ detailProject.id }} · {{ detailProject.customer }}</h2></div><div class="pm-actions"><button v-if="detailProject.source_kind === 'HISTORICAL' && canReviseHistorical" type="button" class="pm-button" :disabled="saving" @click="openHistoricalRevision">更正信息</button><span class="pm-badge neutral">{{ detailProject.status }}</span></div></header>
               <dl class="pm-detail-summary">
                 <div><dt>客户</dt><dd>{{ detailProject.customer }}</dd></div>
                 <div><dt>合同编号</dt><dd>{{ detailProject.contract || '—' }}<small v-if="detailProject.contract_version">v{{ detailProject.contract_version }}</small></dd></div>
@@ -5667,10 +5739,10 @@ onBeforeUnmount(() => {
     </div>
     <QualificationImportDialog v-if="qualificationImportOpen && canManageResource" :code-options="capabilityCodeOptions('PERSON').map((option) => ({ value: option.code, label: option.name }))" @close="qualificationImportOpen = false" @completed="importQualificationFile" />
     <QualificationImportDialog v-if="equipmentImportOpen && canManageDevice" resource-type="EQUIPMENT" :code-options="capabilityCodeOptions('EQUIPMENT').map((option) => ({ value: option.code, label: option.name }))" @close="equipmentImportOpen = false" @completed="importEquipmentFile" />
-    <HistoricalProjectImportDialog v-if="historicalImportOpen" @close="historicalImportOpen = false" @completed="onHistoricalImportCompleted" />
-    <HistoricalImportBatchDialog v-if="historicalBatchOpen && historicalProjectImportEnabled" @close="historicalBatchOpen = false" @reverted="onHistoricalImportReverted" />
-    <!-- 历史项目更正只改描述性字段，保存时带项目版本做乐观锁，不触碰状态、服务项与合同。 -->
-    <div v-if="historicalReviseOpen" class="pm-overlay" @click.self="!saving && (historicalReviseOpen = false)">
+    <HistoricalProjectImportDialog v-if="historicalImportOpen" @close="onHistoricalImportClosed" @completed="onHistoricalImportCompleted" @busy="historicalImportBusy = $event" />
+    <HistoricalImportBatchDialog v-if="historicalBatchOpen && historicalProjectImportEnabled" @close="onHistoricalImportBatchClosed" @reverted="onHistoricalImportReverted" @busy="historicalBatchBusy = $event" />
+    <!-- 历史项目更正只改描述性字段，保存时按打开时冻结的项目版本做乐观锁，不触碰状态、服务项与合同。 -->
+    <div v-if="historicalReviseOpen && canReviseHistorical" class="pm-overlay" @click.self="!saving && (historicalReviseOpen = false)">
       <form class="pm-dialog" role="dialog" aria-modal="true" aria-label="更正历史项目信息" @submit.prevent="submitHistoricalRevision">
         <header>
           <div><span>历史项目</span><h2>更正项目信息</h2><small class="pm-dialog-sub">仅更正描述性字段；状态、服务项与合同由导入数据派生，不能在这里改写。保存时按项目版本校验，版本已变化会提示刷新后重试。</small></div>
@@ -5678,12 +5750,13 @@ onBeforeUnmount(() => {
         </header>
         <div class="pm-form">
           <p v-if="historicalReviseError" role="alert" class="pm-form-hint pm-text-danger pm-span-full">{{ historicalReviseError }}</p>
+          <p v-if="historicalReviseVersionChanged" role="status" class="pm-form-hint pm-text-danger pm-span-full">项目版本已在打开后更新（当前 {{ detailProject?.version ?? '—' }}，打开时 {{ historicalReviseSnapshot?.version ?? '—' }}）。保存仍按打开时的版本校验，若提示版本冲突请关闭后重新打开表单。</p>
           <label><span>项目名称 <em>*</em></span><input v-model="historicalReviseForm.name" required maxlength="255" :disabled="saving" placeholder="请输入项目名称" /></label>
           <label><span>委托单位 <em>*</em></span><input v-model="historicalReviseForm.customer" required maxlength="255" :disabled="saving" placeholder="请输入委托单位名称" /></label>
           <label><span>项目期限</span><input v-model="historicalReviseForm.due" maxlength="64" :disabled="saving" placeholder="例如 2024-12-31" /></label>
           <label><span>团队</span><input v-model="historicalReviseForm.team" maxlength="128" :disabled="saving" placeholder="例如 安全服务组" /></label>
           <label class="pm-span-full"><span>检测类别</span><input v-model="historicalReviseForm.category" maxlength="255" :disabled="saving" placeholder="例如 等保测评" /></label>
-          <p class="pm-form-hint pm-span-full">历史项目编号：{{ detailProject?.source_id || '—' }} · 当前版本：{{ detailProject?.version ?? '—' }}。</p>
+          <p class="pm-form-hint pm-span-full">历史项目编号：{{ historicalReviseSnapshot?.sourceId || '—' }} · 提交版本：{{ historicalReviseSnapshot?.version ?? '—' }}。</p>
         </div>
         <footer>
           <button type="button" class="pm-button" :disabled="saving" @click="historicalReviseOpen = false">取消</button>

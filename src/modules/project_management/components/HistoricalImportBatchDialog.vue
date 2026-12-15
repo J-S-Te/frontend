@@ -9,7 +9,7 @@ import {
   revertHistoricalImportBatch,
 } from '@/modules/project_management/api/projectManagement'
 
-const emit = defineEmits(['close', 'reverted'])
+const emit = defineEmits(['close', 'reverted', 'busy'])
 const batches = ref([])
 const batchPage = ref(1)
 const batchPageSize = 20
@@ -22,6 +22,16 @@ const detail = ref(null)
 const detailLoading = ref(false)
 const detailError = ref('')
 const revertingID = ref('')
+
+// 用途：设置正在撤销的批次并同步父页面的在途标记，使 Esc 在撤销请求期间不会卸载对话框。
+// 参数：batchID 为正在撤销的批次号，空串表示撤销结束。
+// 返回值：无；状态未变化时不重复上报。
+function setReverting(batchID) {
+  const next = batchID || ''
+  if (revertingID.value === next) return
+  revertingID.value = next
+  emit('busy', Boolean(next))
+}
 
 // 档位与批次状态只做展示映射；未知值原样显示，避免把新状态误标成成功。
 const modeLabels = Object.freeze({ ARCHIVED: '已完结', TAKEOVER: '进行中', TERMINATED: '已终止', DISPLAY_ONLY: '仅展示' })
@@ -115,7 +125,7 @@ function confirmRevert(batch) {
 async function revert(batch) {
   if (!batch?.id || revertingID.value) return
   if (!confirmRevert(batch)) return
-  revertingID.value = batch.id
+  setReverting(batch.id)
   error.value = ''
   notice.value = ''
   try {
@@ -131,7 +141,7 @@ async function revert(batch) {
   } catch (failure) {
     error.value = formatUserError(failure, { fallback: '撤销导入批次失败，请刷新核对批次状态后重试。' })
   } finally {
-    revertingID.value = ''
+    setReverting('')
   }
 }
 

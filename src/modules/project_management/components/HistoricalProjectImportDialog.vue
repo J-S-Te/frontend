@@ -9,7 +9,7 @@ import {
   previewHistoricalImport,
 } from '@/modules/project_management/api/projectManagement'
 
-const emit = defineEmits(['close', 'completed'])
+const emit = defineEmits(['close', 'completed', 'busy'])
 const projectsFile = ref(null)
 const itemsFile = ref(null)
 const preview = ref(null)
@@ -17,6 +17,15 @@ const result = ref(null)
 const busy = ref(false)
 const error = ref('')
 const filter = ref('all')
+
+// 用途：切换请求在途状态并把忙碌变化上报父页面，让 Esc 在提交/预检在途时不会卸载对话框。
+// 参数：next 为新的忙碌状态。
+// 返回值：无；状态未变化时不重复上报。
+function setBusy(next) {
+  if (busy.value === next) return
+  busy.value = next
+  emit('busy', next)
+}
 
 function importMessage(value) {
   return formatUserError(value, { fallback: '请核对该行内容；如无法确认，请联系管理员。' })
@@ -140,7 +149,7 @@ function compositeIdentity() {
 
 async function downloadTemplates() {
   if (busy.value) return
-  busy.value = true
+  setBusy(true)
   error.value = ''
   const urls = []
   try {
@@ -162,7 +171,7 @@ async function downloadTemplates() {
     error.value = formatUserError(failure, { fallback: '模板下载失败，请重试。' })
   } finally {
     for (const url of urls) URL.revokeObjectURL(url)
-    busy.value = false
+    setBusy(false)
   }
 }
 
@@ -173,7 +182,7 @@ async function inspect() {
     error.value = problem
     return
   }
-  busy.value = true
+  setBusy(true)
   error.value = ''
   try {
     const value = await previewHistoricalImport(buildFormData())
@@ -183,13 +192,13 @@ async function inspect() {
   } catch (failure) {
     error.value = formatUserError(failure, { fallback: '预检失败，请核对文件后重试。' })
   } finally {
-    busy.value = false
+    setBusy(false)
   }
 }
 
 async function commit() {
   if (busy.value || !canCommit.value) return
-  busy.value = true
+  setBusy(true)
   error.value = ''
   try {
     const key = importIdempotencyKey({ scope: 'historical-project', file: compositeIdentity() })
@@ -199,7 +208,7 @@ async function commit() {
   } catch (failure) {
     error.value = formatUserError(failure, { fallback: '导入失败，请核对预检结果后重试。' })
   } finally {
-    busy.value = false
+    setBusy(false)
   }
 }
 </script>

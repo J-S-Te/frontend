@@ -22,7 +22,7 @@ function setupScript(source) {
 }
 
 // 用途：挂载批次对话框脚本，注入服务端读取与二次确认桩件。
-// 参数：overrides 覆盖列表/详情/撤销/确认实现。
+// 参数：overrides 覆盖列表/详情/撤销/确认实现与事件监听。
 // 返回值：响应式状态、动作与事件记录。
 function mountBatchDialog(overrides = {}) {
   const events = []
@@ -36,7 +36,7 @@ return { batches, loading, error, notice, expandedID, detail, detailLoading, det
   loadBatches, toggleDetail, revert, modeLabel, statusLabel, displayTime }`,
   )(
     (value) => ({ value }), () => {},
-    () => (...args) => events.push(args),
+    () => (...args) => { events.push(args); overrides.onEmit?.(args) },
     formatUserError, formatBusinessDateTime,
     overrides.listBatches || (async () => { listCalls.push(1); return { items: [], total: 0, page: 1, page_size: 20 } }),
     overrides.getBatch || (async () => ({ batch: {}, items: [] })),
@@ -46,10 +46,10 @@ return { batches, loading, error, notice, expandedID, detail, detailLoading, det
   return { ...state, events, listCalls }
 }
 
-// 用途：挂载导入向导脚本，注入下载与预检依赖桩件，捕获 Blob 文本与下载链接。
-// 参数：无。
+// 用途：挂载导入向导脚本，注入下载、预检与导入依赖桩件，捕获 Blob 文本与下载链接。
+// 参数：overrides 覆盖模板/预检/导入实现与事件监听。
 // 返回值：响应式状态、动作与下载记录。
-function mountImportDialog() {
+function mountImportDialog(overrides = {}) {
   const events = []
   const blobs = []
   const links = []
@@ -66,13 +66,16 @@ function mountImportDialog() {
     'Blob', 'URL', 'document',
     `${setupScript(importDialog)}
 return { preview, result, filter, visibleRows, canCommit, canDownloadPreviewErrors, canDownloadResultErrors,
-  downloadPreviewErrors, downloadResultErrors, importMessage, error, busy }`,
+  downloadPreviewErrors, downloadResultErrors, importMessage, error, busy, setBusy,
+  projectsFile, itemsFile, inspect, commit }`,
   )(
     (read) => ({ get value() { return read() } }),
     (value) => ({ value }),
-    () => (...args) => events.push(args),
+    () => (...args) => { events.push(args); overrides.onEmit?.(args) },
     formatUserError, toCsvText, () => 'pm-import-historical-key',
-    async () => ({}), async () => ({}), async () => ({}),
+    overrides.fetchTemplate || (async () => ({})),
+    overrides.importProjects || (async () => ({})),
+    overrides.previewImport || (async () => ({})),
     BlobStub,
     { createObjectURL: () => `blob:test-${blobs.length}`, revokeObjectURL: () => {} },
     {
@@ -189,8 +192,10 @@ test('撤销已导入批次需二次确认，成功后刷新列表并通知父�
   await state.loadBatches()
   assert.equal(state.batches.value.length, 1)
   await state.revert(state.batches.value[0])
-  assert.equal(state.events.length, 1)
-  assert.equal(state.events[0][0], 'reverted')
+  assert.deepEqual(state.events.map((event) => event[0]), ['busy', 'reverted', 'busy'])
+  assert.equal(state.events[0][1], true)
+  assert.equal(state.events[1][1].reverted_projects, 2)
+  assert.equal(state.events[2][1], false)
   assert.match(state.notice.value, /批次 B1 已撤销/)
   assert.match(state.notice.value, /项目 2 个/)
   assert.equal(listCalls, 2)
@@ -206,17 +211,29 @@ test('撤销已导入批次需二次确认，成功后刷新列表并通知父�
   refused.batches.value = [{ id: 'B1', status: 'COMMITTED' }]
   await refused.revert(refused.batches.value[0])
   assert.equal(refused.error.value, '项目已有后续业务记录，不能撤销')
-  assert.equal(refused.events.length, 0)
+  assert.deepEqual(refused.events.map((event) => event[0]), ['busy', 'busy'])
+  assert.equal(refused.events[0][1], true)
+  assert.equal(refused.events[1][1], false)
+  assert.ok(!refused.events.some((event) => event[0] === 'reverted'))
   assert.equal(refused.revertingID.value, '')
 })
 
 test('项目页接入批次入口、来源筛选与历史项目更正，并参与统一 Esc 关闭链路', () => {
   assert.match(view, /import HistoricalImportBatchDialog from '@\/modules\/project_management\/components\/HistoricalImportBatchDialog\.vue'/)
-  assert.match(view, /<HistoricalImportBatchDialog v-if="historicalBatchOpen && historicalProjectImportEnabled" @close="historicalBatchOpen = false" @reverted="onHistoricalImportReverted" \/>/)
+  assert.match(view, /<HistoricalProjectImportDialog v-if="historicalImportOpen" @close="onHistoricalImportClosed" @completed="onHistoricalImportCompleted" @busy="historicalImportBusy = \$event" \/>/)
+  assert.match(view, /<HistoricalImportBatchDialog v-if="historicalBatchOpen && historicalProjectImportEnabled" @close="onHistoricalImportBatchClosed" @reverted="onHistoricalImportReverted" @busy="historicalBatchBusy = \$event" \/>/)
   assert.match(view, /historicalBatchOpen = true">导入批次</)
   assert.match(view, /function onHistoricalImportReverted\(\) \{\n  void loadWorkspace\(\{ reportError: false \}\)\n\}/)
   assert.match(view, /if \(historicalBatchOpen\.value\) \{ historicalBatchOpen\.value = false; return true \}/)
   assert.match(view, /if \(historicalReviseOpen\.value\) \{ historicalReviseOpen\.value = false; return true \}/)
+  // 子对话框上报的 busy 必须在 Esc 守卫里，写请求在途时不能卸载对话框。
+  assert.match(view, /const historicalImportBusy = ref\(false\)/)
+  assert.match(view, /const historicalBatchBusy = ref\(false\)/)
+  assert.match(view, /if \(saving\.value \|\| closureSaving\.value \|\| historicalImportBusy\.value \|\| historicalBatchBusy\.value\) return false/)
+  assert.match(importDialog, /defineEmits\(\['close', 'completed', 'busy'\]\)/)
+  assert.match(batchDialog, /defineEmits\(\['close', 'reverted', 'busy'\]\)/)
+  assert.match(importDialog, /emit\('busy', next\)/)
+  assert.match(batchDialog, /emit\('busy', Boolean\(next\)\)/)
 
   // 来源筛选：合同 / 原生 / 历史导入，纯前端过滤 source_kind，默认全部。
   assert.match(view, /aria-label="按项目来源筛选"/)
@@ -228,69 +245,217 @@ test('项目页接入批次入口、来源筛选与历史项目更正，并参�
   assert.match(view, /source: sourceKindFilter/)
   assert.match(view, /v-if="sourceKindFilterLabel" class="pm-filter-tag"/)
 
-  // 详情概览只在历史来源出现「更正信息」，表单提交带期望版本。
-  assert.match(view, /<button v-if="detailProject\.source_kind === 'HISTORICAL'" type="button" class="pm-button" :disabled="saving" @click="openHistoricalRevision">更正信息<\/button>/)
+  // 「更正信息」仍只对历史来源出现，并与导入入口同权：按创建能力 + 历史导入能力门控，弹窗同步门控。
+  assert.match(view, /const canReviseHistorical = computed\(\(\) => canCreateProject\.value && historicalProjectImportEnabled\.value\)/)
+  assert.match(view, /<button v-if="detailProject\.source_kind === 'HISTORICAL' && canReviseHistorical" type="button" class="pm-button" :disabled="saving" @click="openHistoricalRevision">更正信息<\/button>/)
+  assert.match(view, /<div v-if="historicalReviseOpen && canReviseHistorical" class="pm-overlay"/)
   for (const label of ['项目名称', '委托单位', '项目期限', '团队', '检测类别']) {
     assert.match(view, new RegExp(`<span>${label}`), `缺少更正字段 ${label}`)
   }
   assert.match(view, /@submit\.prevent="submitHistoricalRevision"/)
-  assert.match(view, /await reviseHistoricalProject\(project\.source_id, \{/)
-  assert.match(view, /expected_version: Number\(project\.version\) \|\| 0/)
+  // 打开时冻结身份/编号/版本，提交只读冻结快照，不再读 detailProject 的实时 version/source_id。
+  assert.match(view, /projectId: project\.id,\n    sourceId: project\.source_id,\n    version: Number\(project\.version\) \|\| 0,/)
+  assert.match(view, /await reviseHistoricalProject\(snapshot\.sourceId, \{/)
+  assert.match(view, /expected_version: snapshot\.version,/)
+  assert.doesNotMatch(view, /await reviseHistoricalProject\(project\.source_id, \{/)
+  // 能力变化时同时关闭更正表单并清理冻结快照。
+  const capabilityWatch = view.slice(
+    view.indexOf('watch([canCreateProject, nativeProjectEnabled, historicalProjectImportEnabled]'),
+    view.indexOf('// 用途：关闭历史导入向导并复位在途标记'),
+  )
+  for (const statement of [
+    'historicalImportOpen.value = false',
+    'historicalBatchOpen.value = false',
+    'historicalImportBusy.value = false',
+    'historicalBatchBusy.value = false',
+    'historicalReviseOpen.value = false',
+  ]) {
+    assert.ok(capabilityWatch.includes(statement), `能力变化时缺少 ${statement}`)
+  }
 })
 
-test('更正表单带入当前字段，提交成功后关闭并刷新，版本冲突按可读原因提示', async () => {
-  const form = { name: '', customer: '', due: '', team: '', category: '' }
-  const openContext = {
-    ref: (value) => ({ value }),
-    detailProject: { value: { source_kind: 'HISTORICAL', source_id: 'HIST-1', name: '历史项目', customer: '委托方', due: '2024-12-31', team: '一组', category: '等保测评' } },
-    historicalReviseForm: { value: form },
-    historicalReviseError: { value: '旧错误' },
-    historicalReviseOpen: { value: false },
-  }
-  extractViewFunction('openHistoricalRevision', openContext)()
-  assert.equal(openContext.historicalReviseOpen.value, true)
-  assert.equal(openContext.historicalReviseError.value, '')
-  // 跨 vm 上下文的对象原型不同，比较前按 JSON 归一化。
-  assert.deepEqual(JSON.parse(JSON.stringify(openContext.historicalReviseForm.value)), {
-    name: '历史项目', customer: '委托方', due: '2024-12-31', team: '一组', category: '等保测评',
-  })
-
+// 用途：构造历史项目更正表单的受控上下文，供打开/提交函数共享同一组 ref。
+// 参数：projectOverrides 覆盖详情项目字段。
+// 返回值：上下文、写入记录与提示记录。
+function mountRevision(projectOverrides = {}) {
   const writes = []
+  const toasts = []
   const context = {
-    ref: (value) => ({ value }),
-    detailProject: { value: { source_kind: 'HISTORICAL', source_id: 'HIST-1', version: 7 } },
-    saving: { value: false },
-    historicalReviseOpen: { value: true },
-    historicalReviseForm: { value: { name: ' 新名称 ', customer: '新单位', due: ' 2025-01-31 ', team: '', category: '等保测评' } },
+    canReviseHistorical: { value: true },
+    detailProject: { value: {
+      id: 'P-1', source_kind: 'HISTORICAL', source_id: 'HIST-1', version: 7,
+      name: '历史项目', customer: '委托方', due: '2024-12-31', team: '一组', category: '等保测评',
+      ...projectOverrides,
+    } },
+    historicalReviseForm: { value: { name: '', customer: '', due: '', team: '', category: '' } },
+    historicalReviseSnapshot: { value: null },
     historicalReviseError: { value: '' },
+    historicalReviseOpen: { value: false },
+    saving: { value: false },
     formatUserError,
     reviseHistoricalProject: async (sourceID, payload) => { writes.push([sourceID, payload]); return {} },
-    showToast: () => {},
+    showToast: (message, tone) => { toasts.push([message, tone]) },
     loadWorkspace: async (options) => { writes.push(['loadWorkspace', options]) },
   }
-  const submit = extractViewFunction('submitHistoricalRevision', context)
-  await submit()
+  return { context, writes, toasts }
+}
+
+test('更正表单打开时冻结项目身份/编号/版本，SSE 刷新后仍按打开时版本提交', async () => {
+  const { context, writes, toasts } = mountRevision()
+  extractViewFunction('openHistoricalRevision', context)()
+  assert.equal(context.historicalReviseOpen.value, true)
+  assert.equal(context.historicalReviseError.value, '')
+  // 跨 vm 上下文的对象原型不同，比较前按 JSON 归一化。
+  assert.deepEqual(JSON.parse(JSON.stringify(context.historicalReviseForm.value)), {
+    name: '历史项目', customer: '委托方', due: '2024-12-31', team: '一组', category: '等保测评',
+  })
+  assert.deepEqual(JSON.parse(JSON.stringify(context.historicalReviseSnapshot.value)), {
+    projectId: 'P-1', sourceId: 'HIST-1', version: 7,
+  })
+
+  // 打开后并发刷新：detailProject 版本变大、历史编号变化，提交仍只能用打开时冻结的值。
+  context.detailProject.value = { ...context.detailProject.value, version: 9, source_id: 'HIST-2' }
+  context.historicalReviseForm.value = { name: ' 新名称 ', customer: '新单位', due: ' 2025-01-31 ', team: '', category: '等保测评' }
+  await extractViewFunction('submitHistoricalRevision', context)()
   assert.equal(context.historicalReviseOpen.value, false)
   assert.equal(context.saving.value, false)
-  assert.deepEqual(JSON.parse(JSON.stringify(writes[0])), ['HIST-1', {
+  assert.equal(context.historicalReviseSnapshot.value, null)
+  assert.equal(writes.length, 2)
+  assert.equal(writes[0][0], 'HIST-1')
+  assert.deepEqual(JSON.parse(JSON.stringify(writes[0][1])), {
     name: '新名称', customer: '新单位', due: '2025-01-31', team: '', category: '等保测评', expected_version: 7,
-  }])
+  })
   assert.deepEqual(JSON.parse(JSON.stringify(writes[1])), ['loadWorkspace', { reportError: false }])
+  assert.equal(toasts[0][0], '历史项目信息已更正')
+})
 
-  const conflictWrites = []
-  const conflict = {
-    ...context,
-    historicalReviseOpen: { value: true },
-    historicalReviseForm: { value: { name: '新名称', customer: '新单位', due: '', team: '', category: '' } },
-    historicalReviseError: { value: '' },
-    reviseHistoricalProject: async () => { throw new Error('数据已被其他操作更新') },
-    loadWorkspace: async () => { conflictWrites.push('load') },
+test('更正表单打开后项目 ID 切换时阻止提交，版本冲突与能力门控行为保持可读', async () => {
+  // 项目 ID 变了：不落库，给出可读错误并关闭表单要求重新打开。
+  const switched = mountRevision()
+  extractViewFunction('openHistoricalRevision', switched.context)()
+  switched.context.detailProject.value = {
+    ...switched.context.detailProject.value, id: 'P-2', source_id: 'HIST-2', version: 5,
   }
-  await extractViewFunction('submitHistoricalRevision', conflict)()
-  assert.equal(conflict.historicalReviseOpen.value, true)
-  assert.equal(conflict.historicalReviseError.value, '数据已被其他操作更新')
-  assert.equal(conflictWrites.length, 0)
-  assert.equal(conflict.saving.value, false)
+  switched.context.historicalReviseForm.value = { name: '新名称', customer: '新单位', due: '', team: '', category: '' }
+  await extractViewFunction('submitHistoricalRevision', switched.context)()
+  assert.equal(switched.writes.length, 0, '项目切换后不得发送更正请求')
+  assert.equal(switched.context.historicalReviseOpen.value, false)
+  assert.equal(switched.context.saving.value, false)
+  assert.match(switched.context.historicalReviseError.value, /当前项目已切换/)
+  assert.equal(switched.context.historicalReviseSnapshot.value, null)
+  assert.equal(switched.toasts.length, 1)
+  assert.equal(switched.toasts[0][1], 'error')
+
+  // 版本冲突：保留已填内容与可读错误，不刷新工作区、不丢弃冻结快照。
+  const conflict = mountRevision()
+  extractViewFunction('openHistoricalRevision', conflict.context)()
+  conflict.context.historicalReviseForm.value = { name: '新名称', customer: '新单位', due: '', team: '', category: '' }
+  conflict.context.reviseHistoricalProject = async () => { throw new Error('数据已被其他操作更新') }
+  await extractViewFunction('submitHistoricalRevision', conflict.context)()
+  assert.equal(conflict.context.historicalReviseOpen.value, true)
+  assert.equal(conflict.context.historicalReviseError.value, '数据已被其他操作更新')
+  assert.equal(conflict.writes.length, 0)
+  assert.equal(conflict.context.saving.value, false)
+  assert.deepEqual(JSON.parse(JSON.stringify(conflict.context.historicalReviseSnapshot.value)), {
+    projectId: 'P-1', sourceId: 'HIST-1', version: 7,
+  })
+
+  // 没有更正能力时直接拒绝打开，不产生快照。
+  const denied = mountRevision()
+  denied.context.canReviseHistorical.value = false
+  extractViewFunction('openHistoricalRevision', denied.context)()
+  assert.equal(denied.context.historicalReviseOpen.value, false)
+  assert.equal(denied.context.historicalReviseSnapshot.value, null)
+})
+
+// 用途：构造 closeActiveOverlay 所需页面 ref 集合，供 Esc 在途守卫测试注入子组件上报的 busy。
+// 参数：overrides 覆盖需要打开或置忙的弹层状态。
+// 返回值：可交给 extractViewFunction 的上下文对象。
+function overlayContext(overrides = {}) {
+  return {
+    saving: { value: false },
+    closureSaving: { value: false },
+    historicalImportBusy: { value: false },
+    historicalBatchBusy: { value: false },
+    openMulti: { value: '' },
+    resourceUsageDialog: { value: null },
+    planEquipmentPickerOpen: { value: false },
+    operationDetail: { value: null },
+    configEditorOpen: { value: false },
+    overrideDialog: { value: null },
+    categoryDialog: { value: null },
+    capabilityDialog: { value: null },
+    adjustOpen: { value: false },
+    closureOpen: { value: false },
+    historicalReviseOpen: { value: false },
+    historicalBatchOpen: { value: false },
+    historicalImportOpen: { value: false },
+    nativeCreateOpen: { value: false },
+    qualificationImportOpen: { value: false },
+    equipmentImportOpen: { value: false },
+    detectionCategoryImportOpen: { value: false },
+    createOpen: { value: false },
+    notificationOpen: { value: false },
+    kpiSettingsOpen: { value: false },
+    closeResourceUsage: () => {},
+    closeSupplementClosure: () => {},
+    closeNotifications: () => {},
+    dismissKpiSettings: () => {},
+    ...overrides,
+  }
+}
+
+test('历史导入提交在途时 Esc 不关闭向导，提交结束释放 busy 后恢复可关闭', async () => {
+  let resolveImport
+  const context = overlayContext({ historicalImportOpen: { value: true } })
+  const closeActiveOverlay = extractViewFunction('closeActiveOverlay', context)
+  const dialog = mountImportDialog({
+    onEmit: ([name, payload]) => { if (name === 'busy') context.historicalImportBusy.value = payload },
+    importProjects: () => new Promise((resolve) => { resolveImport = resolve }),
+  })
+  dialog.projectsFile.value = { name: 'projects.csv', size: 16, lastModified: 1 }
+  dialog.itemsFile.value = { name: 'service_items.csv', size: 16, lastModified: 1 }
+  dialog.preview.value = { valid: 1, invalid: 0, rows: [{ row_no: 2, source_id: 'HIST-1', name: '项目', status: 'READY', item_count: 1 }] }
+
+  const pending = dialog.commit()
+  assert.equal(dialog.busy.value, true)
+  assert.equal(context.historicalImportBusy.value, true)
+  assert.equal(closeActiveOverlay(), false, '导入提交在途时 Esc 不得关闭')
+  assert.equal(context.historicalImportOpen.value, true, '导入对话框不得被卸载')
+
+  resolveImport({ imported: 1, skipped: 0, rows: [{ row_no: 2, status: 'IMPORTED' }] })
+  await pending
+  assert.equal(dialog.busy.value, false)
+  assert.equal(context.historicalImportBusy.value, false)
+  assert.ok(dialog.events.some(([name]) => name === 'completed'))
+  assert.equal(closeActiveOverlay(), true, '提交完成、busy 释放后 Esc 恢复关闭')
+  assert.equal(context.historicalImportOpen.value, false)
+})
+
+test('批次撤销在途时 Esc 不关闭批次对话框，撤销结束释放 busy 后恢复可关闭', async () => {
+  let resolveRevert
+  const context = overlayContext({ historicalBatchOpen: { value: true } })
+  const closeActiveOverlay = extractViewFunction('closeActiveOverlay', context)
+  const dialog = mountBatchDialog({
+    onEmit: ([name, payload]) => { if (name === 'busy') context.historicalBatchBusy.value = payload },
+    listBatches: async () => ({ items: [{ id: 'B1', status: 'COMMITTED', total_projects: 1, total_items: 2 }], total: 1, page: 1, page_size: 20 }),
+    revertBatch: () => new Promise((resolve) => { resolveRevert = resolve }),
+  })
+  dialog.batches.value = [{ id: 'B1', status: 'COMMITTED', total_projects: 1, total_items: 2 }]
+
+  const pending = dialog.revert(dialog.batches.value[0])
+  assert.equal(dialog.revertingID.value, 'B1')
+  assert.equal(context.historicalBatchBusy.value, true)
+  assert.equal(closeActiveOverlay(), false, '批次撤销在途时 Esc 不得关闭')
+  assert.equal(context.historicalBatchOpen.value, true, '批次对话框不得被卸载')
+
+  resolveRevert({ batch_id: 'B1', reverted_projects: 1, reverted_items: 2 })
+  await pending
+  assert.equal(dialog.revertingID.value, '')
+  assert.equal(context.historicalBatchBusy.value, false)
+  assert.ok(dialog.events.some(([name]) => name === 'reverted'))
+  assert.equal(closeActiveOverlay(), true, '撤销完成、busy 释放后 Esc 恢复关闭')
+  assert.equal(context.historicalBatchOpen.value, false)
 })
 
 test('预检错误报告只导出非 READY 行，列与文件名符合约定', () => {
