@@ -232,6 +232,8 @@ import {
   closeSupplement,
   getApprovedContractServiceItems,
   reviseHistoricalProject,
+  getHistoricalImportSetting,
+  setHistoricalImportSetting,
 } from '@/modules/project_management/api/projectManagement'
 import '@/modules/platform/styles/console.css'
 import '@/modules/project_management/styles/project-management.css'
@@ -428,6 +430,14 @@ const historicalReviseForm = ref({ name: '', customer: '', due: '', team: '', ca
 // 避免 SSE 刷新或路由切换后用旧字段覆盖并发更新、甚至把 A 项目字段写到 B 项目。
 const historicalReviseSnapshot = ref(null)
 const historicalReviseError = ref('')
+// 历史项目导入运行开关：仅项目管理超级管理员可读；403 按非超级管理员静默隐藏开关。
+// 写入带版本乐观锁，保存中禁止重复切换；失败原因与冲突提示统一落在下方提示条。
+const historicalImportSetting = ref(null)
+const historicalImportSettingBusy = ref(false)
+const historicalImportSettingError = ref('')
+const historicalImportSettingScope = createRequestScope()
+// 记录最近一次读取开关时的授权范围键：范围未变（例如 15 秒授权复核替换了等价会话对象）就不重复读取。
+let historicalImportSettingOwnerKey = ''
 const nativeScopeProjectID = ref('')
 const nativeScopeLocked = ref(false)
 const {
@@ -1660,6 +1670,7 @@ const canReadProjectSourceCapabilities = computed(() =>
 const {
   nativeEnabled: nativeProjectEnabled,
   historicalImportEnabled: historicalProjectImportEnabled,
+  historicalImportCapability,
   error: projectCreationCapabilityError,
   refresh: refreshProjectCreationCapabilities,
 } = useProjectCreationCapabilities({
@@ -1680,6 +1691,99 @@ watch([canCreateProject, nativeProjectEnabled, historicalProjectImportEnabled], 
     historicalReviseSnapshot.value = null
   }
 })
+// 只有部署能力位开启时才读取超级管理员开关；进入页面、能力位变为 true 或授权范围实际变化时读取。
+// 不能只监听 capability：授权复核会重跑能力读取，而 403 又会触发授权复核，按范围键去重可避免循环请求。
+watch([historicalImportCapability, () => authorizationScopeKey(session.value)], ([capable, authorizationKey]) => {
+  if (!capable) {
+    historicalImportSettingScope.invalidate()
+    historicalImportSetting.value = null
+    historicalImportSettingError.value = ''
+    historicalImportSettingOwnerKey = ''
+    return
+  }
+  if (historicalImportSettingBusy.value || historicalImportSettingOwnerKey === authorizationKey) return
+  historicalImportSettingOwnerKey = authorizationKey
+  void loadHistoricalImportSetting()
+}, { immediate: true })
+
+// 用途：读取历史项目导入运行开关；403 视为非超级管理员并静默隐藏，其它失败展示可读原因。
+// 参数：无。
+// 返回值：异步完成；过期响应按请求票据丢弃，不会覆盖更新的设置或错误状态。
+async function loadHistoricalImportSetting() {
+  if (!historicalImportCapability.value) {
+    historicalImportSettingScope.invalidate()
+    historicalImportSetting.value = null
+    historicalImportSettingError.value = ''
+    return
+  }
+  const ticket = historicalImportSettingScope.begin('HISTORICAL_IMPORT_SETTING')
+  try {
+    const data = await getHistoricalImportSetting()
+    if (!historicalImportSettingScope.isCurrent(ticket)) return
+    historicalImportSetting.value = data && typeof data === 'object' ? data : null
+    historicalImportSettingError.value = ''
+  } catch (failure) {
+    if (!historicalImportSettingScope.isCurrent(ticket)) return
+    historicalImportSetting.value = null
+    if (Number(failure?.status) === 403) {
+      // 非 admin 角色读取会被服务端拒绝：按非超级管理员隐藏开关，不展示权限错误。
+      historicalImportSettingError.value = ''
+      return
+    }
+    historicalImportSettingError.value = formatUserError(failure, { fallback: '历史项目导入开关读取失败，请稍后重试。' })
+  }
+}
+
+// 用途：二次确认后切换历史项目导入开关，带读取到的版本做乐观锁提交；成功后刷新生效能力并回读设置。
+// 参数：无。
+// 返回值：异步完成；版本冲突时提示并回读最新设置，其它失败展示可读原因且不乐观更新。
+async function toggleHistoricalImportSetting() {
+  const current = historicalImportSetting.value
+  if (!historicalImportCapability.value || !current || historicalImportSettingBusy.value) return
+  const targetEnabled = current.enabled !== true
+  const confirmed = await askConfirm({
+    title: targetEnabled ? '开启历史项目导入？' : '关闭历史项目导入？',
+    description: targetEnabled
+      ? '开启后，具备项目创建权限的账号将看到“导入历史项目”入口；该开关仅超级管理员可切换。'
+      : '关闭后，所有账号的“导入历史项目”入口都会隐藏；已有历史项目与导入批次不受影响；该开关仅超级管理员可切换。',
+    confirmText: targetEnabled ? '确认开启' : '确认关闭',
+    cancelText: '取消',
+    danger: !targetEnabled,
+  })
+  if (!confirmed || historicalImportSettingBusy.value) return
+  // 确认期间设置可能被回读更新或清空，提交前重新核对，避免使用已失效的版本。
+  const latest = historicalImportSetting.value
+  if (!historicalImportCapability.value || !latest) return
+  historicalImportSettingBusy.value = true
+  historicalImportSettingError.value = ''
+  historicalImportSettingScope.invalidate()
+  try {
+    const expectedVersion = Number.isSafeInteger(latest.version) ? latest.version : 0
+    const data = await setHistoricalImportSetting({ enabled: targetEnabled, expected_version: expectedVersion })
+    historicalImportSetting.value = data
+    showToast(targetEnabled ? '历史项目导入已开启' : '历史项目导入已关闭')
+    // 导入/批次/更正入口都按 historicalImportEnabled 生效值门控，刷新能力后才会随开关出现或消失。
+    await refreshProjectCreationCapabilities()
+    await loadHistoricalImportSetting()
+  } catch (failure) {
+    const status = Number(failure?.status) || 0
+    if (status === 409 && failure?.code !== 'PM_PRECONDITION_FAILED') {
+      // 409 说明另一位管理员已先修改：回读最新设置，再保留明确提示让用户核对。
+      await loadHistoricalImportSetting()
+      historicalImportSettingError.value = '已被其他管理员修改，请刷新后重试'
+    } else if (status === 412 || failure?.code === 'PM_PRECONDITION_FAILED') {
+      // 部署能力位已关闭（兼容后端对前置条件返回 409 PM_PRECONDITION_FAILED 的现状）。
+      const message = formatUserError(failure, { fallback: '历史项目导入能力未开启，请联系管理员。' })
+      await refreshProjectCreationCapabilities()
+      await loadHistoricalImportSetting()
+      historicalImportSettingError.value = message
+    } else {
+      historicalImportSettingError.value = formatUserError(failure, { fallback: '历史项目导入开关保存失败，请稍后重试。' })
+    }
+  } finally {
+    historicalImportSettingBusy.value = false
+  }
+}
 
 // 用途：关闭历史导入向导并复位在途标记，避免子组件卸载后残留忙碌状态挡住后续 Esc。
 // 参数：无。
@@ -4650,7 +4754,22 @@ onBeforeUnmount(() => {
           <template #actions>
             <button v-if="!['notifications', 'approvals'].includes(activeSection)" class="pm-button" :disabled="loading || refreshing" @click="refreshWorkspace"><ConsoleIcon name="reset" />{{ loading ? '加载中' : (refreshing ? '同步中' : '刷新') }}</button><span v-if="refreshing" class="pm-sync-status" role="status">正在同步最新状态…</span>
             <button v-if="activeSection === 'projects'" class="pm-button" @click="exportProjects"><ConsoleIcon name="export" />导出</button>
-            <button v-if="activeSection === 'projects' && canCreateProject && nativeProjectEnabled" class="pm-button" @click="nativeCreateOpen = true">＋ 原生委托项目</button><button v-if="activeSection === 'projects' && canCreateProject && historicalProjectImportEnabled" class="pm-button" @click="historicalImportOpen = true">＋ 导入历史项目</button><button v-if="activeSection === 'projects' && canCreateProject && historicalProjectImportEnabled" class="pm-button" @click="historicalBatchOpen = true">导入批次</button>
+            <button v-if="activeSection === 'projects' && canCreateProject && nativeProjectEnabled" class="pm-button" @click="nativeCreateOpen = true">＋ 原生委托项目</button>
+            <button
+              v-if="activeSection === 'projects' && historicalImportCapability && historicalImportSetting"
+              type="button"
+              class="pm-button pm-import-setting-toggle"
+              role="switch"
+              :aria-checked="historicalImportSetting.enabled === true"
+              :disabled="historicalImportSettingBusy"
+              :aria-busy="historicalImportSettingBusy || undefined"
+              @click="toggleHistoricalImportSetting"
+            >
+              <span class="pm-switch" :class="{ on: historicalImportSetting.enabled === true }" aria-hidden="true"><i></i></span>
+              <span v-if="historicalImportSettingBusy">历史项目导入：保存中…</span>
+              <span v-else>历史项目导入：{{ historicalImportSetting.enabled ? '已开启' : '已关闭' }}</span>
+            </button>
+            <button v-if="activeSection === 'projects' && canCreateProject && historicalProjectImportEnabled" class="pm-button" @click="historicalImportOpen = true">＋ 导入历史项目</button><button v-if="activeSection === 'projects' && canCreateProject && historicalProjectImportEnabled" class="pm-button" @click="historicalBatchOpen = true">导入批次</button>
             <button v-if="canManageActiveConfig && isVisibleConfigSection" class="pm-button primary" @click="openConfigCreate">{{ isStandardChangeSection ? '＋ 登记标准变更' : '＋ 新建规则' }}</button><button v-if="activeSection === 'projects' && canCreateProject" class="pm-button primary" @click="openCreateProject">＋ 新建项目</button>
             <button v-if="activeSection === 'decomposition' && canConfirmDecomposition" class="pm-button primary" :disabled="saving || !canConfirmCurrentDecomposition" @click="confirmDecomposition">{{ saving ? '提交中…' : '确认拆解' }}</button><button v-if="activeSection === 'decomposition' && canManageDecomposition" type="button" class="pm-button" :disabled="saving || !decompositionProject" @click="openDecompositionAdjust">调整拆解</button><button v-if="activeSection === 'decomposition' && decompositionSupplementClosure.allowed" type="button" class="pm-button" :disabled="saving || closureSaving || closureLoading || !decompositionProject" @click="openSupplementClosure(decompositionProject)">{{ closureLoading ? '读取中…' : '补充协议关账' }}</button>
           </template>
@@ -4669,6 +4788,10 @@ onBeforeUnmount(() => {
         <section v-if="['projects', 'project_detail'].includes(activeSection) && canReadProjectSourceCapabilities && projectCreationCapabilityError" class="pm-contract-warning" role="alert">
           <span>{{ projectCreationCapabilityError }}</span>
           <button class="pm-button" @click="refreshProjectCreationCapabilities">重试来源能力</button>
+        </section>
+        <section v-if="historicalImportSettingError" class="pm-contract-warning" role="alert">
+          <span>{{ historicalImportSettingError }}</span>
+          <button v-if="historicalImportCapability" class="pm-button" :disabled="historicalImportSettingBusy" @click="loadHistoricalImportSetting">重新读取开关</button>
         </section>
 
 

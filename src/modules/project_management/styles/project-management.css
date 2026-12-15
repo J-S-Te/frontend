@@ -1390,6 +1390,9 @@
 .pm-switch i { width: 16px; height: 16px; display: block; border-radius: 50%; background: var(--pm-card); box-shadow: var(--pm-shadow); transition: transform var(--pm-t-base); }
 .pm-switch.on { background: var(--pm-primary); }
 .pm-switch.on i { transform: translateX(16px); }
+/* 工具栏里的历史项目导入运行开关：复用 .pm-switch 轨道，轨道在按钮内需保持 inline-flex 才有宽高。 */
+.pm-import-setting-toggle { white-space: nowrap; }
+.pm-import-setting-toggle .pm-switch { flex: 0 0 auto; display: inline-flex; align-items: center; }
 
 /* ==========================================================================
    §14 轻提示 Toast

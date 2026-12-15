@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "mimosa-finding-history/v1",
+  "runId": "20261123T064159675Z-26316-3e3d0567f56d",
+  "runStatus": "inconclusive",
+  "errors": [
+    "candidate-select:src/modules/shared/composables/useLoginUsername.js: candidate_limit_exceeded: 15 changed reviewable file(s) were not scanned because the limit is 20",
+    "baseline-read:e2e.config.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:tests/auth.e2e.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:tests/online-business.e2e.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:tests/online-login.e2e.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:tests/online-portal.e2e.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:tests/online-signed-in.e2e.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:tests/shared-page.e2e.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:tests/smoke.e2e.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:tests/visual.e2e.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:tests/support/midscene.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:tests/support/online.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:src/modules/shared/navigationIcons.js: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:src/modules/shared/utils/modalGuard.js: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:src/modules/shared/theme/statusCatalog.js: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:src/modules/shared/theme/themeTransition.js: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:src/modules/shared/composables/notificationStream.js: baseline_snapshot_unreadable: file is missing from task baseline"
+  ],
+  "target": ".",
+  "revision": "15aba2afd425e852f988cfe5aa3cf10871e0e570",
+  "diffHash": "fc0477294372290ac5ce736509a5cb9f476edeeca4a68e16b937107cd63873ef",
+  "rulesVersion": "unavailable",
+  "recordedAt": "2026-11-23T06:41:59.675Z",
+  "timing": {
+    "startedAt": "2026-11-23T06:41:58.257Z",
+    "completedAt": "2026-11-23T06:41:59.675Z",
+    "durationMs": 1418
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "modelCalls": 0,
+    "measurement": "known-zero"
+  },
+  "findings": {
+    "total": 4,
+    "bySeverity": {
+      "low": 4
+    },
+    "byStatus": {
+      "candidate": 4
+    }
+  },
+  "coverage": {
+    "status": "partial",
+    "reasonCounts": {
+      "candidate_limit_exceeded": 1,
+      "baseline_snapshot_unreadable": 16,
+      "project_check_failed": 17
+    }
+  },
+  "evidenceBoundary": "static_only",
+  "immutableReport": ".mimosa/reports/task-review-sess_14b3246f-5e33-46b6-9957-f625bd58ff61-20261123T064159675Z-26316-3e3d0567f56d.json"
+}
