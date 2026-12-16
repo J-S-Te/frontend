@@ -18,6 +18,7 @@ import { historicalImportRecordModeLabel, historicalImportRecordStatusLabel } fr
 const api = await readFile(new URL('./api/projectManagement.js', import.meta.url), 'utf8')
 const view = await readFile(new URL('./views/ProjectManagementView.vue', import.meta.url), 'utf8')
 const historicalImportRecordSource = await readFile(new URL('./composables/useHistoricalImportRecord.js', import.meta.url), 'utf8')
+const historicalReportUploadSource = await readFile(new URL('./composables/useHistoricalReportUpload.js', import.meta.url), 'utf8')
 const viewTemplateAST = baseParse(parse(view).descriptor.template.content)
 const batchDialog = await readFile(new URL('./components/HistoricalImportBatchDialog.vue', import.meta.url), 'utf8')
 const importDialog = await readFile(new URL('./components/HistoricalProjectImportDialog.vue', import.meta.url), 'utf8')
@@ -1069,11 +1070,11 @@ test('服务项列表为历史已归档项提供报告文件选择入口并按�
   assert.match(cell, /'导入中…' : '导入报告文件'/)
   assert.match(cell, /<input type="file" accept="\.pdf,\.png,\.jpg,\.jpeg" :disabled="isHistoricalReportUploading\(item\.id\)"/)
   assert.match(cell, /@change="onHistoricalReportFileSelected\(item, \$event\)"/)
-  assert.match(view, /const historicalReportUploading = ref\(\{\}\)/)
-  assert.match(view, /function canImportHistoricalReport\(item\) \{\n  return detailProject\.value\?\.source_kind === 'HISTORICAL'\n    && item\?\.report_status === 'ARCHIVED'\n    && canCreateProject\.value\n    && historicalProjectImportEnabled\.value\n\}/)
-  assert.match(view, /await uploadHistoricalReportFile\(item\.id, file\)/)
-  assert.match(view, /await refreshAfterWrite\(\)/)
-  assert.match(view, /showToast\(formatUserError\(error, \{ fallback: '报告文件导入失败，请稍后重试。' \}\), 'error'\)/)
+  assert.match(historicalReportUploadSource, /const historicalReportUploading = ref\(\{\}\)/)
+  assert.match(historicalReportUploadSource, /function canImportHistoricalReport\(item\) \{\n\s+return detailProject\.value\?\.source_kind === 'HISTORICAL'\n\s+&& item\?\.report_status === 'ARCHIVED'\n\s+&& canCreateProject\.value\n\s+&& historicalProjectImportEnabled\.value\n\s*\}/)
+  assert.match(historicalReportUploadSource, /await uploadHistoricalReportFile\(item\.id, file\)/)
+  assert.match(historicalReportUploadSource, /await refreshAfterWrite\(\)/)
+  assert.match(historicalReportUploadSource, /showToast\(formatUserError\(error, \{ fallback: '报告文件导入失败，请稍后重试。' \}\), 'error'\)/)
 })
 
 // 用途：构造历史报告文件上传的受控上下文，注入接口、刷新与提示桩件。
@@ -1100,7 +1101,7 @@ function mountHistoricalReportUpload(overrides = {}) {
   for (const name of [
     'isHistoricalReportUploading', 'setHistoricalReportUploading', 'canImportHistoricalReport',
     'historicalReportFileError', 'onHistoricalReportFileSelected',
-  ]) context[name] = extractViewFunction(name, context)
+  ]) context[name] = extractComposableFunction(historicalReportUploadSource, name, context)
   return { context, uploads, toasts, refreshes: () => counters.refreshes }
 }
 
