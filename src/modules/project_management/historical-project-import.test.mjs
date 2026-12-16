@@ -17,6 +17,7 @@ import { historicalImportRecordModeLabel, historicalImportRecordStatusLabel } fr
 
 const api = await readFile(new URL('./api/projectManagement.js', import.meta.url), 'utf8')
 const view = await readFile(new URL('./views/ProjectManagementView.vue', import.meta.url), 'utf8')
+const historicalImportRecordSource = await readFile(new URL('./composables/useHistoricalImportRecord.js', import.meta.url), 'utf8')
 const viewTemplateAST = baseParse(parse(view).descriptor.template.content)
 const batchDialog = await readFile(new URL('./components/HistoricalImportBatchDialog.vue', import.meta.url), 'utf8')
 const importDialog = await readFile(new URL('./components/HistoricalProjectImportDialog.vue', import.meta.url), 'utf8')
@@ -104,6 +105,14 @@ function extractViewFunction(name, context) {
   const start = view.search(new RegExp(`(?:async )?function ${name}\\(`))
   assert.ok(start >= 0, `missing ${name}`)
   const body = view.slice(start, view.indexOf('\n}', start) + 2)
+  return vm.runInNewContext(`${body}\n({${name}})`, context)[name]
+}
+
+function extractComposableFunction(source, name, context) {
+  const start = source.search(new RegExp(`(?:async )?function ${name}\\(`))
+  assert.ok(start >= 0, `missing ${name}`)
+  const end = source.indexOf('\n  }', start) + 4
+  const body = source.slice(start, end)
   return vm.runInNewContext(`${body}\n({${name}})`, context)[name]
 }
 
@@ -920,10 +929,10 @@ test('历史项目详情提供导入记录页签，展示五要素、档位映�
   assert.match(view, /暂无导入记录/)
   assert.match(view, /@click="loadHistoricalImportRecord">重试<\/button>/)
   // 切换项目必须重读并让旧作用域票据失效。
-  assert.match(view, /watch\(\n  \[\(\) => detailProject\.value\?\.id, \(\) => detailProject\.value\?\.source_kind, \(\) => detailProject\.value\?\.source_id\],\n  reloadHistoricalImportRecord,\n  \{ immediate: true \},\n\)/)
-  assert.match(view, /function resetHistoricalImportRecord\(\) \{\n  historicalImportRecordScope\.invalidate\(\)/)
-  assert.match(view, /const ticket = historicalImportRecordScope\.begin\(`HISTORICAL_IMPORT_RECORD:\$\{project\.id\}:\$\{project\.source_id\}`\)/)
-  assert.match(view, /if \(!historicalImportRecordScope\.isCurrent\(ticket\)\) return/)
+  assert.match(historicalImportRecordSource, /watch\(\n\s+\[\(\) => detailProject\.value\?\.id, \(\) => detailProject\.value\?\.source_kind, \(\) => detailProject\.value\?\.source_id\],\n\s+reloadHistoricalImportRecord,\n\s+\{ immediate: true \},\n\s*\)/)
+  assert.match(historicalImportRecordSource, /function resetHistoricalImportRecord\(\) \{\n\s+historicalImportRecordScope\.invalidate\(\)/)
+  assert.match(historicalImportRecordSource, /const ticket = historicalImportRecordScope\.begin\(`HISTORICAL_IMPORT_RECORD:\$\{project\.id\}:\$\{project\.source_id\}`\)/)
+  assert.match(historicalImportRecordSource, /if \(!historicalImportRecordScope\.isCurrent\(ticket\)\) return/)
 
   // 展示映射已抽到 historicalImportRecordLabels.js，测试直接 import 并保持原断言。
   assert.equal(historicalImportRecordModeLabel('ARCHIVED'), '已完结')
@@ -959,9 +968,9 @@ function mountHistoricalImportRecord(overrides = {}) {
     },
     formatUserError,
   }
-  context.resetHistoricalImportRecord = extractViewFunction('resetHistoricalImportRecord', context)
-  context.loadHistoricalImportRecord = extractViewFunction('loadHistoricalImportRecord', context)
-  context.reloadHistoricalImportRecord = extractViewFunction('reloadHistoricalImportRecord', context)
+  context.resetHistoricalImportRecord = extractComposableFunction(historicalImportRecordSource, 'resetHistoricalImportRecord', context)
+  context.loadHistoricalImportRecord = extractComposableFunction(historicalImportRecordSource, 'loadHistoricalImportRecord', context)
+  context.reloadHistoricalImportRecord = extractComposableFunction(historicalImportRecordSource, 'reloadHistoricalImportRecord', context)
   return {
     context, reads,
     load: () => context.loadHistoricalImportRecord(),

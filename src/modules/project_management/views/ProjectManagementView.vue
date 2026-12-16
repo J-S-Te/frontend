@@ -16,6 +16,7 @@ import { useProjectApprovalDeepLink } from '../composables/useProjectApprovalDee
 import { createRequestScope } from '../../platform/shared/composables/requestScope.js'
 import { historicalImportRecordModeLabel, historicalImportRecordStatusLabel } from '../historicalImportRecordLabels.js'
 import { useNavGroupCollapse } from '../composables/useNavGroupCollapse.js'
+import { useHistoricalImportRecord } from '../composables/useHistoricalImportRecord.js'
 import { useConfirmDialog } from '../../shared/composables/useConfirmDialog.js'
 import { usePromptDialog } from '../../shared/composables/usePromptDialog.js'
 import { useUrlFilterState } from '../../shared/composables/useUrlFilterState.js'
@@ -3170,69 +3171,7 @@ watch([detailTab, () => detailProject.value?.id, () => detailProject.value?.sour
 
 // 历史项目导入记录：展示原始编号、导入批次、档位、导入时间与批次状态。
 // 读取只跟随当前详情项目；切换项目或离开历史来源时，旧项目的迟到响应必须整体作废。
-const historicalImportRecord = ref(null)
-const historicalImportRecordLoading = ref(false)
-const historicalImportRecordError = ref('')
-const historicalImportRecordForbidden = ref(false)
-const historicalImportRecordScope = createRequestScope()
-
-
-// 用途：清空导入记录并作废在途读取，避免旧项目内容留在新项目下。
-// 参数：无。
-// 返回值：无。
-function resetHistoricalImportRecord() {
-  historicalImportRecordScope.invalidate()
-  historicalImportRecord.value = null
-  historicalImportRecordLoading.value = false
-  historicalImportRecordError.value = ''
-  historicalImportRecordForbidden.value = false
-}
-
-// 用途：读取当前历史项目的导入记录；404 视为暂无记录，403 仅显示无权限提示，其它失败保留可读原因。
-// 参数：无，读取 detailProject 的 source_id。
-// 返回值：异步完成；非当前票据的响应不更新数据、加载态与错误。
-async function loadHistoricalImportRecord() {
-  const project = detailProject.value
-  if (!project || project.source_kind !== 'HISTORICAL' || !project.source_id) {
-    resetHistoricalImportRecord()
-    return
-  }
-  const ticket = historicalImportRecordScope.begin(`HISTORICAL_IMPORT_RECORD:${project.id}:${project.source_id}`)
-  historicalImportRecordLoading.value = true
-  historicalImportRecordError.value = ''
-  historicalImportRecordForbidden.value = false
-  historicalImportRecord.value = null
-  try {
-    const record = await getHistoricalImportRecord(project.source_id)
-    if (!historicalImportRecordScope.isCurrent(ticket)) return
-    historicalImportRecord.value = record && typeof record === 'object' && !Array.isArray(record) ? record : null
-  } catch (failure) {
-    if (!historicalImportRecordScope.isCurrent(ticket)) return
-    historicalImportRecord.value = null
-    const status = Number(failure?.status) || 0
-    if (status === 404) return
-    if (status === 403) { historicalImportRecordForbidden.value = true; return }
-    historicalImportRecordError.value = formatUserError(failure, { fallback: '导入记录读取失败，请稍后重试。' })
-  } finally {
-    if (historicalImportRecordScope.isCurrent(ticket)) historicalImportRecordLoading.value = false
-  }
-}
-
-// 用途：项目切换或来源变化后按当前项目重新读取导入记录。
-// 参数：无，响应 detailProject 的 id/source_kind/source_id 变化。
-// 返回值：读取 Promise；非历史项目直接清空且不发请求。
-function reloadHistoricalImportRecord() {
-  if (detailProject.value?.source_kind !== 'HISTORICAL') {
-    resetHistoricalImportRecord()
-    return Promise.resolve()
-  }
-  return loadHistoricalImportRecord()
-}
-watch(
-  [() => detailProject.value?.id, () => detailProject.value?.source_kind, () => detailProject.value?.source_id],
-  reloadHistoricalImportRecord,
-  { immediate: true },
-)
+const { historicalImportRecord, historicalImportRecordLoading, historicalImportRecordError, historicalImportRecordForbidden, resetHistoricalImportRecord, loadHistoricalImportRecord } = useHistoricalImportRecord(detailProject)
 
 // 历史报告文件导入：仅历史来源且报告已归档的服务项可用，并按页面既有历史导入入口同权门控。
 const historicalReportUploading = ref({})
