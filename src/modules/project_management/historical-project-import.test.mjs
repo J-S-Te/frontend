@@ -529,13 +529,14 @@ test('导入说明展示新列名与可填姓名、组织名称及中文导入�
   const help = importDialog.slice(start, end)
   const projectLine = help.match(/项目表<\/b>：([^<。]+)。/)?.[1]
   const itemLine = help.match(/服务项表<\/b>：([^<。]+)。/)?.[1]
-  assert.equal(projectLine, '历史项目编号、项目名称、委托单位、客户编号、项目经理、负责组织、项目期限、团队、检测类别、原合同编号、导入方式、声明状态')
+  assert.equal(projectLine, '历史项目编号、项目名称、委托单位、项目经理、负责组织、项目期限、团队、检测类别、原合同编号、导入方式、声明状态')
   assert.equal(itemLine, '历史项目编号、序号、检测类别、实施场所、场所编码、批次、要求、系统、系统等级、体系标准、检测方法、服务项状态、报告阶段、计划开始、计划结束、团队负责人、项目经理、工程师、必检能力码')
   // 人性化填写规则：人员姓名/组织名称、中文导入方式、可留空项及仅展示声明状态特例。
   assert.match(help, /项目经理、团队负责人、工程师可直接填姓名/)
   assert.match(help, /负责组织可填组织名称/)
   assert.match(help, /导入方式<\/b>：填 已完结 \/ 进行中 \/ 已终止 \/ 仅展示/)
-  assert.match(help, /客户编号、声明状态、团队可以留空/)
+  assert.match(help, /声明状态、团队可以留空/)
+  assert.match(help, /客户名称填「委托单位」/)
   assert.match(help, /声明状态仅在导入方式为「仅展示」且没有服务项时必填/)
   assert.match(help, /旧表头仍可用/)
   // 旧列名与旧档位说明不得残留在导入向导中。
