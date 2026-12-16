@@ -147,18 +147,21 @@ function compositeIdentity() {
   }
 }
 
-async function downloadTemplates() {
+// 用途：读取模板接口并按给定字段下载 CSV，空白模板与带示例数据的示例共用同一套下载流程。
+// 参数：entries 为 [响应字段名, 下载文件名] 列表；fallback 为请求失败时的兜底提示；emptyMessage 为响应未返回任何内容时的提示。
+// 返回值：无；在途期间保持 busy，结束后释放全部 ObjectURL。
+async function downloadTemplateFiles(entries, fallback, emptyMessage) {
   if (busy.value) return
   setBusy(true)
   error.value = ''
   const urls = []
   try {
     const templates = await fetchHistoricalImportTemplate()
-    for (const [content, filename] of [
-      [templates?.projects_csv, '历史项目-项目.csv'],
-      [templates?.service_items_csv, '历史项目-服务项.csv'],
-    ]) {
+    let downloaded = false
+    for (const [field, filename] of entries) {
+      const content = templates?.[field]
       if (!content) continue
+      downloaded = true
       const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
       urls.push(url)
       const link = document.createElement('a')
@@ -167,12 +170,34 @@ async function downloadTemplates() {
       link.click()
       link.remove()
     }
+    // 服务端未提供对应内容时不生成空文件，避免用户误以为拿到了可填写的模板或示例。
+    if (!downloaded) error.value = emptyMessage
   } catch (failure) {
-    error.value = formatUserError(failure, { fallback: '模板下载失败，请重试。' })
+    error.value = formatUserError(failure, { fallback })
   } finally {
     for (const url of urls) URL.revokeObjectURL(url)
     setBusy(false)
   }
+}
+
+// 用途：下载只含表头的空白模板。
+// 参数：无。
+// 返回值：无；文件下载或错误提示由 downloadTemplateFiles 完成。
+async function downloadTemplates() {
+  await downloadTemplateFiles([
+    ['projects_csv', '历史项目-项目.csv'],
+    ['service_items_csv', '历史项目-服务项.csv'],
+  ], '模板下载失败，请重试。', '模板内容暂不可用，请稍后重试。')
+}
+
+// 用途：下载带一行示例数据的模板，供业务人员对照填写姓名、组织名称与中文导入方式。
+// 参数：无。
+// 返回值：无；文件下载或错误提示由 downloadTemplateFiles 完成。
+async function downloadExamples() {
+  await downloadTemplateFiles([
+    ['projects_example_csv', '历史项目-项目-示例.csv'],
+    ['service_items_example_csv', '历史项目-服务项-示例.csv'],
+  ], '示例下载失败，请重试。', '示例内容暂不可用，请稍后重试。')
 }
 
 async function inspect() {
@@ -231,17 +256,22 @@ async function commit() {
           <section>
             <h3>第一步：准备文件</h3>
             <p>
-              下载两张模板后分别填写：<b>项目</b>表每行一个历史项目，<b>服务项</b>表用「<b>历史项目编号</b>」关联项目；模板表头为中文，旧版英文表头也仍可上传。
+              下载两张模板后分别填写：<b>项目</b>表每行一个历史项目，<b>服务项</b>表用「<b>历史项目编号</b>」关联项目；模板使用下面的新版中文列名，旧表头仍可用。
               项目状态不接受直接写入，系统会按服务项<b>派生</b>并在预检中显示结果；未知状态会被拒绝，不会静默降级。
             </p>
+            <ul class="pm-form-hint">
+              <li><b>项目表</b>：历史项目编号、项目名称、委托单位、客户编号、项目经理、负责组织、项目期限、团队、检测类别、原合同编号、导入方式、声明状态。</li>
+              <li><b>服务项表</b>：历史项目编号、序号、检测类别、实施场所、场所编码、批次、要求、系统、系统等级、体系标准、检测方法、服务项状态、报告阶段、计划开始、计划结束、团队负责人、项目经理、工程师、必检能力码。</li>
+              <li><b>人员</b>：项目经理、团队负责人、工程师可直接填姓名，也可填用户编号。</li>
+              <li><b>组织</b>：负责组织可填组织名称，也可填组织编号。</li>
+              <li><b>导入方式</b>：填 已完结 / 进行中 / 已终止 / 仅展示（英文代码 ARCHIVED / TAKEOVER / TERMINATED / DISPLAY_ONLY 也接受；已完结要求全部现场完成且报告归档，仅展示不进统计）。</li>
+              <li><b>可留空项</b>：客户编号、声明状态、团队可以留空；声明状态仅在导入方式为「仅展示」且没有服务项时必填。</li>
+              <li>多值字段（工程师、必检能力码）用英文分号分隔。</li>
+            </ul>
             <div class="pm-actions">
               <button class="pm-button" :disabled="busy" @click="downloadTemplates">下载 CSV 模板</button>
+              <button class="pm-button" :disabled="busy" aria-label="下载历史项目示例 CSV" @click="downloadExamples">下载示例 CSV</button>
             </div>
-            <p class="pm-form-hint">
-              档位：<b>ARCHIVED</b> 已完结（全部现场完成且报告归档）、<b>TAKEOVER</b> 进行中可继续推进、
-              <b>TERMINATED</b> 已终止、<b>DISPLAY_ONLY</b> 仅展示（不进统计）。
-              多值字段（工程师、资质码）用英文分号分隔。
-            </p>
           </section>
           <label class="pm-field">
             <span>项目表 projects.csv（UTF-8，最大 2MB）</span>

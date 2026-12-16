@@ -1475,7 +1475,7 @@ export function getCurrentMetricReportReviews(itemID) {
 
 // 用途：读取历史项目导入的两张 CSV 模板文本。
 // 参数：无。
-// 返回值：{ projects_csv, service_items_csv } 模板内容；失败由统一请求错误抛出。
+// 返回值：{ projects_csv, service_items_csv, projects_example_csv, service_items_example_csv } 模板与示例内容；失败由统一请求错误抛出。
 export function fetchHistoricalImportTemplate() {
   return request('/history-import/template')
 }
