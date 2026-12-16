@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import projectManagementModule from './module.js'
 
 const source = await readFile(new URL('./views/ProjectManagementView.vue', import.meta.url), 'utf8')
+const navCollapseSource = await readFile(new URL('./composables/useNavGroupCollapse.js', import.meta.url), 'utf8')
 const drawerSource = await readFile(new URL('./components/OperationDetailDrawer.vue', import.meta.url), 'utf8')
 const popoverSource = await readFile(new URL('./components/ProjectNotificationPopover.vue', import.meta.url), 'utf8')
 const notificationSource = await readFile(new URL('./composables/useProjectNotifications.js', import.meta.url), 'utf8')
@@ -178,8 +179,9 @@ test('执行总览的在途项目以项目名称为主信息并悬停提示项�
 
 test('高密度工作台在桌面与窄屏下保持可导航和可理解', () => {
   // 侧栏默认展开全部业务分组（对齐原型完整导航），分组标题仍是真实按钮并暴露展开状态。
-  assert.match(source, /const collapsedNavGroups = ref\(new Set\(\)\)/)
-  assert.match(source, /collapsedNavGroups\.value = new Set\(\)/)
+  // 折叠状态已抽到 useNavGroupCollapse composable；断言移到模块源码（行为不变）。
+  assert.match(navCollapseSource, /const collapsedNavGroups = ref\(new Set\(\)\)/)
+  assert.match(navCollapseSource, /collapsedNavGroups\.value = new Set\(\)/)
   assert.match(source, /collapsible: true/)
   assert.match(source, /:nav-groups="appShellNavGroups"/)
   assert.match(styles, /\.pm-nav-label\[aria-expanded="false"\] i \{ transform: rotate\(-45deg\); \}/)
