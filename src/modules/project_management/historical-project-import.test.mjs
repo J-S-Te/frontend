@@ -10,6 +10,7 @@ import { formatUserError } from '../shared/utils/userError.js'
 import { formatBusinessDateTime } from '../shared/utils/businessTime.js'
 import { toCsvText } from '../platform/iam/utils/csvExport.js'
 import { createRequestScope } from '../platform/shared/composables/requestScope.js'
+import { historicalImportRecordModeLabel, historicalImportRecordStatusLabel } from './historicalImportRecordLabels.js'
 
 // 本文件锁定历史项目导入的批次管理、项目更正与错误 CSV 导出：
 // 断言落在真实实现源码与脚本行为上，不复制页面业务逻辑。
@@ -924,17 +925,16 @@ test('历史项目详情提供导入记录页签，展示五要素、档位映�
   assert.match(view, /const ticket = historicalImportRecordScope\.begin\(`HISTORICAL_IMPORT_RECORD:\$\{project\.id\}:\$\{project\.source_id\}`\)/)
   assert.match(view, /if \(!historicalImportRecordScope\.isCurrent\(ticket\)\) return/)
 
-  const modeLabel = extractViewFunction('historicalImportRecordModeLabel', {})
-  assert.equal(modeLabel('ARCHIVED'), '已完结')
-  assert.equal(modeLabel('TAKEOVER'), '进行中')
-  assert.equal(modeLabel('TERMINATED'), '已终止')
-  assert.equal(modeLabel('DISPLAY_ONLY'), '仅展示')
-  assert.equal(modeLabel('UNKNOWN'), 'UNKNOWN')
-  assert.equal(modeLabel(''), '—')
-  const statusLabel = extractViewFunction('historicalImportRecordStatusLabel', {})
-  assert.equal(statusLabel('COMMITTED'), '已导入')
-  assert.equal(statusLabel('REVERTED'), '已撤销')
-  assert.equal(statusLabel(''), '—')
+  // 展示映射已抽到 historicalImportRecordLabels.js，测试直接 import 并保持原断言。
+  assert.equal(historicalImportRecordModeLabel('ARCHIVED'), '已完结')
+  assert.equal(historicalImportRecordModeLabel('TAKEOVER'), '进行中')
+  assert.equal(historicalImportRecordModeLabel('TERMINATED'), '已终止')
+  assert.equal(historicalImportRecordModeLabel('DISPLAY_ONLY'), '仅展示')
+  assert.equal(historicalImportRecordModeLabel('UNKNOWN'), 'UNKNOWN')
+  assert.equal(historicalImportRecordModeLabel(''), '—')
+  assert.equal(historicalImportRecordStatusLabel('COMMITTED'), '已导入')
+  assert.equal(historicalImportRecordStatusLabel('REVERTED'), '已撤销')
+  assert.equal(historicalImportRecordStatusLabel(''), '—')
 })
 
 // 用途：构造导入记录读取的受控上下文，注入真实请求作用域与接口桩件。

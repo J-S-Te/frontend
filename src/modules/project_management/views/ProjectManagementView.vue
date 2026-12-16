@@ -14,6 +14,7 @@ import { openNotificationTarget } from '../../shared/utils/notificationNavigatio
 import { approvalApplicantLabel, approvalTaskTarget, approvalStatusLabel, approvalTypeLabel, projectApprovalTarget } from '../approvalTasks.js'
 import { useProjectApprovalDeepLink } from '../composables/useProjectApprovalDeepLink.js'
 import { createRequestScope } from '../../platform/shared/composables/requestScope.js'
+import { historicalImportRecordModeLabel, historicalImportRecordStatusLabel } from '../historicalImportRecordLabels.js'
 import { useConfirmDialog } from '../../shared/composables/useConfirmDialog.js'
 import { usePromptDialog } from '../../shared/composables/usePromptDialog.js'
 import { useUrlFilterState } from '../../shared/composables/useUrlFilterState.js'
@@ -3189,13 +3190,6 @@ const historicalImportRecordError = ref('')
 const historicalImportRecordForbidden = ref(false)
 const historicalImportRecordScope = createRequestScope()
 
-// 档位与批次状态只做展示映射；未知值原样显示，避免把新状态误标成成功。
-function historicalImportRecordModeLabel(value) {
-  return ({ ARCHIVED: '已完结', TAKEOVER: '进行中', TERMINATED: '已终止', DISPLAY_ONLY: '仅展示' }[value]) || value || '—'
-}
-function historicalImportRecordStatusLabel(value) {
-  return ({ COMMITTED: '已导入', REVERTED: '已撤销' }[value]) || value || '—'
-}
 
 // 用途：清空导入记录并作废在途读取，避免旧项目内容留在新项目下。
 // 参数：无。
